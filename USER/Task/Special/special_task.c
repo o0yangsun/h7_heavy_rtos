@@ -155,7 +155,7 @@ static void rod_motor_init(void)
     dj_motor_config_t mcfg;
     uint8_t           i;
 
-    for (i = 0; i < ROD_COUNT; i++)
+    for (i = 0; i < ROD_MOTOR_NUM; i++)
     {
         s_rod[i].sign = s_signs[i];
 
@@ -356,9 +356,9 @@ void StartSpecialTask(void const *argument)
         g_special_diag.fault       = s_fault;
         g_special_diag.online_mask = 0U;
 
-        for (i = 0; i < ROD_COUNT; i++)
+        for (i = 0; i < ROD_MOTOR_NUM; i++)
         {
-            if ((s_rod[i].motor != NULL) && (s_rod[i].motor->measure.online != 0U))
+            if ((s_rod[i].motor != NULL) && (s_rod[i].motor->measure.online))
             {
                 g_special_diag.online_mask |= (uint8_t)(1U << i);
             }

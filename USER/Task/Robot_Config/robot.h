@@ -289,8 +289,9 @@ typedef struct
 /* CAN2 上两个 M2006 + C610：ID5/ID6 占 0x1FF 槽 0/1，反馈 0x205/0x206。
  * 与 yaw（GM6020 ID3，0x1FF 槽 2）、拨弹（M3508 ID1，0x200 槽 0）互不冲突。 */
 #define ROD_CAN_BUS                 CAN_SPECIAL
-#define ROD_ID_MASTER               5U
-#define ROD_ID_SLAVE                6U
+#define ROD_ID_MASTER               4U      /* 实测拨码 ID4，反馈 0x204 */
+#define ROD_ID_SLAVE                6U      /* 第二台预留 */
+#define ROD_MOTOR_NUM               1U      /* 已接入的电机数量，单机调试取 1 */
 #define ROD_GEAR_RATIO              36.0f
 /* 两电机对称安装，从机符号取 -1 */
 #define ROD_SIGN_MASTER             (+1.0f)
