@@ -4,7 +4,8 @@
   * @brief   云台线程：yaw 角度环、pitch 速度环，1 kHz
   *
   *   流程：状态机生成目标角或目标角速度，控制量在 MotorTask 回调中计算。
-  *   注意：GIM_USE_IMU_FEEDBACK=0 时角度取自编码器；ENABLE_PITCH_OPENLOOP=1 时 pitch 不使用闭环。
+  *   注意：yaw 锁头时输出 0，靠机械摩擦保持绝对方位；中档锁定相对编码器角。
+  *   GIM_USE_IMU_FEEDBACK=0 时角度取自编码器；ENABLE_PITCH_OPENLOOP=1 时 pitch 不使用闭环。
   ******************************************************************************
   */
 
@@ -74,6 +75,7 @@ static const gim_axis_cfg_t s_axis_cfg[AXIS_COUNT] =
 static gim_axis_t           s_axis[AXIS_COUNT];
 static volatile gimbal_mode_e s_mode = GIMBAL_MODE_RELAX;
 static volatile bool        s_homed = false;
+static volatile uint8_t     s_yaw_lock = 1U;   /* 1 = 锁头：yaw 输出 0，保持绝对方位 */
 static gimbal_fdb_t         s_fdb;
 
 /* ------------------------------- 内部函数声明 ------------------------------ */
@@ -194,39 +196,49 @@ void StartGimbalTask(void const *argument)
     {
         uint32_t now = HAL_GetTick();
 
-#if ENABLE_GIMBAL_BY_SW1 || ENABLE_PITCH_BY_WHEEL
-        /* 两轴各自有开关，任一轴需要出力就进入角度控制，全部关闭才松开。
-         * yaw 由 sw1 下档控制，靠陀螺反馈保持绝对方位；
-         * pitch 由 sw2 非上档控制，目标角由拨轮增量调整。 */
-        {
-            uint8_t need = 0U;
-
 #if ENABLE_GIMBAL_BY_SW1
-            if (cmd_get_gimbal_request() != 0U)
+        /* sw1 上/下为锁头：yaw 输出 0，靠机械摩擦保持绝对方位。
+         * 中档取消锁头：锁定当前编码器角，云台随底盘转动。
+         * 由锁头切回中档时以当前角为新目标，避免回跳。 */
+        {
+            uint8_t lock = (cmd_get_gimbal_request() != 0U) ? 1U : 0U;
+
+            if ((s_yaw_lock != 0U) && (lock == 0U))
             {
-                need = 1U;
+                s_axis[AXIS_YAW].target_deg = s_fdb.yaw_deg;
+                pid_clear(s_axis[AXIS_YAW].pid_angle);
+                pid_clear(s_axis[AXIS_YAW].pid_speed);
             }
-#endif
-#if ENABLE_PITCH_BY_WHEEL
-            if (cmd_get_pitch_request() != 0U)
-            {
-                need = 1U;
-            }
+
+            s_yaw_lock = lock;
+        }
 #endif
 
-            if (need != 0U)
+#if ENABLE_PITCH_BY_WHEEL
+        /* sw2 非上档允许 pitch 出力，同时作为整车使能：上档时两轴一起松开 */
+        if (cmd_get_pitch_request() == 0U)
+        {
+            s_mode = GIMBAL_MODE_RELAX;
+        }
+        else if (s_mode == GIMBAL_MODE_RELAX)
+        {
+            s_mode = GIMBAL_MODE_ANGLE;
+            s_axis[AXIS_YAW].target_deg   = s_fdb.yaw_deg;
+            s_axis[AXIS_PITCH].target_deg = s_fdb.pitch_deg;
+        }
+#elif ENABLE_GIMBAL_BY_SW1
+        if (cmd_get_gimbal_request() != 0U)
+        {
+            if (s_mode == GIMBAL_MODE_RELAX)
             {
-                if (s_mode == GIMBAL_MODE_RELAX)
-                {
-                    s_mode = GIMBAL_MODE_ANGLE;
-                    s_axis[AXIS_YAW].target_deg   = 0.0f;
-                    s_axis[AXIS_PITCH].target_deg = 0.0f;
-                }
+                s_mode = GIMBAL_MODE_ANGLE;
+                s_axis[AXIS_YAW].target_deg   = s_fdb.yaw_deg;
+                s_axis[AXIS_PITCH].target_deg = s_fdb.pitch_deg;
             }
-            else if (s_mode != GIMBAL_MODE_RELAX)
-            {
-                s_mode = GIMBAL_MODE_RELAX;
-            }
+        }
+        else if (s_mode != GIMBAL_MODE_RELAX)
+        {
+            s_mode = GIMBAL_MODE_RELAX;
         }
 #endif
 
@@ -560,6 +572,18 @@ static int16_t axis_control(gim_axis_t *ax, const dj_motor_measure_t *m)
         return 0;
     }
 
+#if ENABLE_GIMBAL_BY_SW1
+    /* 锁头：yaw 不出力，避免与底盘抢向；使能保持，靠机械摩擦稳住绝对方位。
+     * 放在反馈更新之后，保证锁头期间 s_fdb 仍刷新，切回中档时能以当前角为目标 */
+    if ((axis == AXIS_YAW) && (s_yaw_lock != 0U))
+    {
+        pid_clear(ax->pid_angle);
+        pid_clear(ax->pid_speed);
+        ax->out_volt = 0;
+        return 0;
+    }
+#endif
+
 #if ENABLE_PITCH_OPENLOOP
     if (axis == AXIS_PITCH)
     {
@@ -677,7 +701,7 @@ static bool axis_active(uint8_t axis)
 #if ENABLE_GIMBAL_BY_SW1
     if (axis == AXIS_YAW)
     {
-        return (cmd_get_gimbal_request() != 0U);
+        return true;    /* yaw 一直使能，锁头时由控制回调输出 0 */
     }
 #endif
 

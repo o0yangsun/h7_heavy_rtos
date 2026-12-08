@@ -143,12 +143,12 @@ static void cmd_friction_apply(uint8_t rc_online)
 static volatile uint8_t s_gimbal_req = 0U;     /* 1 = 请求云台锁头 */
 
 /**
- * @brief sw1 下拨作为云台锁头请求，其他档位请求松开
- * @note  下拨同时是底盘的陀螺模式，云台靠陀螺反馈保持绝对方位，相对底盘反向补偿
+ * @brief sw1 上/下拨为云台锁头，中档取消锁头
+ * @note  锁头时 yaw 输出 0，靠机械摩擦保持绝对方位；中档锁定相对编码器角
  */
 static void cmd_gimbal_apply(uint8_t rc_online)
 {
-    s_gimbal_req = ((rc_online != 0U) && (s_rc.sw1 == RC_DN)) ? 1U : 0U;
+    s_gimbal_req = ((rc_online != 0U) && (s_rc.sw1 != RC_MI)) ? 1U : 0U;
 }
 #endif
 

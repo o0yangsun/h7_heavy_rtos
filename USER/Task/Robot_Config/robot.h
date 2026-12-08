@@ -184,9 +184,11 @@ typedef struct
 
 #define RC_MAX_VALUE                660.0f
 
-#define CMD_RC_CH_VX                2           /* rc.ch3：左摇杆水平，前后 */
-#define CMD_RC_CH_VY                1           /* rc.ch2：右摇杆竖直，左右平移 */
-#define CMD_RC_CH_VW                0           /* rc.ch1：右摇杆水平，旋转 */
+/* 通道名沿用解算轴命名，实际方向以实车打杆为准：
+ * 左水平 -> 左右移动，右竖直 -> 前后移动，右水平 -> 自转 */
+#define CMD_RC_CH_VX                2           /* rc.ch3：左摇杆水平，左右移动 */
+#define CMD_RC_CH_VY                1           /* rc.ch2：右摇杆竖直，前后移动 */
+#define CMD_RC_CH_VW                0           /* rc.ch1：右摇杆水平，自转 */
 #define CMD_RC_SIGN_VX              (-1.0f)
 #define CMD_RC_SIGN_VY              (+1.0f)     /* 右打杆 = 右移 */
 #define CMD_RC_SIGN_VW              (+1.0f)     /* 左打杆 = 逆时针 */

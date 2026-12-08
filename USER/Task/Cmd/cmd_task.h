@@ -66,7 +66,7 @@ uint8_t cmd_get_friction_request(void);
 
 /**
  * @brief 云台锁头请求
- * @return 1 = 进入角度控制（sw1 下拨且遥控在线），0 = 松开
+ * @return 1 = 锁头（sw1 上/下且遥控在线），0 = 相对保持
  * @note  ENABLE_GIMBAL_BY_SW1 为 0 时恒返回 1
  */
 uint8_t cmd_get_gimbal_request(void);
