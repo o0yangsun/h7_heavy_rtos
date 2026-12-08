@@ -17,7 +17,7 @@
 #define ENABLE_SUPERCAP_BY_SW2          1   /* 1 = sw2 下档启用超电，其他档位请求停机 */
 #define ENABLE_FRICTION                 1   /* 三个摩擦轮，CAN3 */
 #define ENABLE_TRIGGER                  1   /* 拨弹电机，CAN2 */
-#define ENABLE_REFEREE                  0   /* 裁判系统 */
+#define ENABLE_REFEREE                  1   /* 裁判系统，USART1 DMA 空闲中断 */
 #define ENABLE_SPECIAL                  0   /* 气泵和泄压阀 */
 #define ENABLE_TRANSMISSION             1   /* 小电脑链路总开关 */
 #define TRANS_BACKEND_USB               1   /* 1：USB CDC，0：USART10 */
