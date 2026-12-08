@@ -293,9 +293,10 @@ typedef struct
 #define ROD_ID_SLAVE                6U      /* 第二台预留 */
 #define ROD_MOTOR_NUM               1U      /* 已接入的电机数量，单机调试取 1 */
 #define ROD_GEAR_RATIO              36.0f
-/* 两电机对称安装，从机符号取 -1 */
-#define ROD_SIGN_MASTER             (+1.0f)
-#define ROD_SIGN_SLAVE              (-1.0f)
+/* 实测正电流对应负转速，主机取 -1 才能形成负反馈；
+ * 两电机对称安装，从机方向与主机相反 */
+#define ROD_SIGN_MASTER             (-1.0f)
+#define ROD_SIGN_SLAVE              (+1.0f)
 /* 遥控满偏对应的输出轴转速，正为伸出 */
 #define ROD_CMD_MAX                 660.0f
 #define ROD_MAX_OUT_RPM             150.0f
