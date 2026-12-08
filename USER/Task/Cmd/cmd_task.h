@@ -86,9 +86,27 @@ int16_t cmd_get_wheel(void);
 
 /**
  * @brief 遥控器左摇杆竖直通道原始值
- * @return -660 ~ 660，目前用于拨弹触发
+ * @return -660 ~ 660；对接层内返回 0，此时该通道归丝杆
  */
 int16_t cmd_get_ch4(void);
+
+/**
+ * @brief 对接层状态
+ * @return 1 = sw2 下档：底盘降速平移，左摇杆改控丝杆与 yaw
+ */
+uint8_t cmd_get_aux_layer(void);
+
+/**
+ * @brief 丝杆点动命令
+ * @return -660 ~ 660，仅对接层内有效，层外返回 0
+ */
+int16_t cmd_get_rod_cmd(void);
+
+/**
+ * @brief yaw 手动角速度
+ * @return °/s，仅对接层内有效，层外返回 0
+ */
+float cmd_get_yaw_manual_dps(void);
 
 /** 下游读取接口，拷贝一份返回 */
 void cmd_get_chassis(cmd_chassis_t *out);

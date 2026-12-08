@@ -76,6 +76,7 @@ static gim_axis_t           s_axis[AXIS_COUNT];
 static volatile gimbal_mode_e s_mode = GIMBAL_MODE_RELAX;
 static volatile bool        s_homed = false;
 static volatile uint8_t     s_yaw_lock = 1U;   /* 1 = 锁头：yaw 输出 0，保持绝对方位 */
+static volatile float       s_yaw_manual_dps = 0.0f;  /* 对接层 yaw 手动角速度 */
 static gimbal_fdb_t         s_fdb;
 
 /* ------------------------------- 内部函数声明 ------------------------------ */
@@ -212,6 +213,10 @@ void StartGimbalTask(void const *argument)
 
             s_yaw_lock = lock;
         }
+#endif
+
+#if ENABLE_AUX_LAYER
+        s_yaw_manual_dps = cmd_get_yaw_manual_dps();
 #endif
 
 #if ENABLE_PITCH_BY_WHEEL
@@ -571,6 +576,19 @@ static int16_t axis_control(gim_axis_t *ax, const dj_motor_measure_t *m)
         ax->out_volt = 0;
         return 0;
     }
+
+#if ENABLE_AUX_LAYER
+    /* 对接层 yaw 手动优先于锁头：直接走速度环，回中后恢复锁头 */
+    if ((axis == AXIS_YAW) && (s_yaw_manual_dps != 0.0f))
+    {
+        ref_rpm = s_yaw_manual_dps / RPM_2_ANGLE_PER_SEC * s_axis_cfg[axis].gear;
+        pid_clear(ax->pid_angle);
+        out  = pid_calculate(ax->pid_speed, rpm, ref_rpm);
+        send = (int16_t)(out * ax->sign);
+        ax->out_volt = send;
+        return send;
+    }
+#endif
 
 #if ENABLE_GIMBAL_BY_SW1
     /* 锁头：yaw 不出力，避免与底盘抢向；使能保持，靠机械摩擦稳住绝对方位。

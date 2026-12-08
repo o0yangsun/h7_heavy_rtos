@@ -31,6 +31,10 @@ static uint32_t       s_rc_tick;        /* 最近一帧时基 */
 static uint32_t       s_last_heartbeat; /* 已处理的遥控帧计数 */
 static cmd_mode_e     s_mode = CMD_MODE_RELAX;
 
+#if ENABLE_AUX_LAYER
+static volatile uint8_t s_aux_layer = 0U;      /* 1 = 对接层：丝杆 + yaw 手动 */
+#endif
+
 /* 斜坡当前值 */
 static float s_vx, s_vy, s_vw;
 
@@ -74,28 +78,41 @@ static void cmd_rc_apply(void)
     float tgt_vx = 0.0f;
     float tgt_vy = 0.0f;
     float tgt_vw = 0.0f;
+    float max_vx = CMD_MAX_VX;
+    float max_vy = CMD_MAX_VY;
+    float max_vw = CMD_MAX_VR;
+
+#if ENABLE_AUX_LAYER
+    /* 对接层：底盘降速，禁止自转，前后左右仍由右摇杆控制 */
+    if (s_aux_layer != 0U)
+    {
+        max_vx = CMD_AUX_MAX_VX;
+        max_vy = CMD_AUX_MAX_VY;
+        max_vw = 0.0f;
+    }
+#endif
 
     if ((s_mode == CMD_MODE_RC) || (s_mode == CMD_MODE_SPIN))
     {
         tgt_vx = (float)cmd_rc_get_ch(CMD_RC_CH_VX) * CMD_RC_SIGN_VX
-                 * CMD_RC_RATIO_X / RC_MAX_VALUE * CMD_MAX_VX;
+                 * CMD_RC_RATIO_X / RC_MAX_VALUE * max_vx;
         tgt_vy = (float)cmd_rc_get_ch(CMD_RC_CH_VY) * CMD_RC_SIGN_VY
-                 * CMD_RC_RATIO_Y / RC_MAX_VALUE * CMD_MAX_VY;
+                 * CMD_RC_RATIO_Y / RC_MAX_VALUE * max_vy;
     }
 
-    if (s_mode == CMD_MODE_SPIN)
+    if ((s_mode == CMD_MODE_SPIN) && (max_vw > 0.0f))
     {
         tgt_vw = CMD_SPIN_VW;               /* 固定自转速度 */
     }
     else if (s_mode == CMD_MODE_RC)
     {
         tgt_vw = (float)cmd_rc_get_ch(CMD_RC_CH_VW) * CMD_RC_SIGN_VW
-                 * CMD_RC_RATIO_R / RC_MAX_VALUE * CMD_MAX_VR;
+                 * CMD_RC_RATIO_R / RC_MAX_VALUE * max_vw;
     }
 
-    tgt_vx = float_constrain(tgt_vx, -CMD_MAX_VX, CMD_MAX_VX);
-    tgt_vy = float_constrain(tgt_vy, -CMD_MAX_VY, CMD_MAX_VY);
-    tgt_vw = float_constrain(tgt_vw, -CMD_MAX_VR, CMD_MAX_VR);
+    tgt_vx = float_constrain(tgt_vx, -max_vx, max_vx);
+    tgt_vy = float_constrain(tgt_vy, -max_vy, max_vy);
+    tgt_vw = float_constrain(tgt_vw, -max_vw, max_vw);
 
 #if ENABLE_RC_RAMP
     s_vx = ramp_to(s_vx, tgt_vx, CMD_RC_ACC_XY);
@@ -114,6 +131,16 @@ static void cmd_rc_apply(void)
     g_cmd_chassis.mode   = s_mode;
     g_cmd_chassis.online = ((s_mode == CMD_MODE_RC) || (s_mode == CMD_MODE_SPIN)) ? 1U : 0U;
 }
+
+#if ENABLE_AUX_LAYER
+/**
+ * @brief sw2 下档进入对接层，其余档位退出
+ */
+static void cmd_aux_apply(uint8_t rc_online)
+{
+    s_aux_layer = ((rc_online != 0U) && (s_rc.sw2 == RC_DN)) ? 1U : 0U;
+}
+#endif
 
 #if ENABLE_SUPERCAP_BY_SW2
 static volatile uint8_t s_supercap_req = 0U;   /* 1 = 请求超电工作 */
@@ -240,7 +267,63 @@ int16_t cmd_get_wheel(void)
 
 int16_t cmd_get_ch4(void)
 {
+#if ENABLE_AUX_LAYER
+    if (s_aux_layer != 0U)
+    {
+        return 0;       /* 对接层内 ch4 归丝杆，拨弹停用 */
+    }
+#endif
+
     return s_rc.ch4;
+}
+
+uint8_t cmd_get_aux_layer(void)
+{
+#if ENABLE_AUX_LAYER
+    return s_aux_layer;
+#else
+    return 0U;
+#endif
+}
+
+int16_t cmd_get_rod_cmd(void)
+{
+#if ENABLE_AUX_LAYER
+    int16_t ch4 = s_rc.ch4;
+
+    if (s_aux_layer == 0U)
+    {
+        return 0;
+    }
+    if ((ch4 <= CMD_AUX_ROD_DEADBAND) && (ch4 >= -CMD_AUX_ROD_DEADBAND))
+    {
+        return 0;
+    }
+
+    return ch4;
+#else
+    return 0;
+#endif
+}
+
+float cmd_get_yaw_manual_dps(void)
+{
+#if ENABLE_AUX_LAYER
+    int16_t ch3 = s_rc.ch3;
+
+    if (s_aux_layer == 0U)
+    {
+        return 0.0f;
+    }
+    if ((ch3 <= CMD_AUX_YAW_DEADBAND) && (ch3 >= -CMD_AUX_YAW_DEADBAND))
+    {
+        return 0.0f;
+    }
+
+    return (float)ch3 * CMD_RC_SIGN_VW / RC_MAX_VALUE * CMD_AUX_YAW_MAX_DPS;
+#else
+    return 0.0f;
+#endif
 }
 
 void cmd_get_chassis(cmd_chassis_t *out)
@@ -318,6 +401,9 @@ void StartCmdTask(void const *argument)
         }
 
         /* 生成指令 */
+#if ENABLE_AUX_LAYER
+        cmd_aux_apply(rc_online);
+#endif
         cmd_rc_apply();
     #if ENABLE_SUPERCAP_BY_SW2
     cmd_supercap_apply(rc_online);

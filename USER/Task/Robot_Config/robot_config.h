@@ -14,7 +14,8 @@
 #define ENABLE_IMU                      1   /* BMI088 + EKF */
 #define ENABLE_INA226                   0   /* INA226 母线采样，需先在 CubeMX 启用 I2C1 */
 #define ENABLE_SUPERCAP                 1   /* 超级电容，CAN2 */
-#define ENABLE_SUPERCAP_BY_SW2          1   /* 1 = sw2 下档启用超电，其他档位请求停机 */
+#define ENABLE_SUPERCAP_BY_SW2          0   /* 0 = 超电常开；sw2 下档改作对接层 */
+#define ENABLE_AUX_LAYER                1   /* 1 = sw2 下档为对接层（丝杆 + yaw 手动） */
 #define ENABLE_FRICTION                 1   /* 三个摩擦轮，CAN3 */
 #define ENABLE_TRIGGER                  1   /* 拨弹电机，CAN2 */
 #define ENABLE_REFEREE                  1   /* 裁判系统，USART1 DMA 空闲中断 */

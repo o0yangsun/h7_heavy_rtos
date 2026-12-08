@@ -184,14 +184,13 @@ typedef struct
 
 #define RC_MAX_VALUE                660.0f
 
-/* 通道名沿用解算轴命名，实际方向以实车打杆为准：
- * 左水平 -> 左右移动，右竖直 -> 前后移动，右水平 -> 自转 */
-#define CMD_RC_CH_VX                2           /* rc.ch3：左摇杆水平，左右移动 */
+/* 右摇杆负责平移，左水平负责自转；符号需实车打杆确认 */
+#define CMD_RC_CH_VX                0           /* rc.ch1：右摇杆水平，左右移动 */
 #define CMD_RC_CH_VY                1           /* rc.ch2：右摇杆竖直，前后移动 */
-#define CMD_RC_CH_VW                0           /* rc.ch1：右摇杆水平，自转 */
-#define CMD_RC_SIGN_VX              (-1.0f)
-#define CMD_RC_SIGN_VY              (+1.0f)     /* 右打杆 = 右移 */
-#define CMD_RC_SIGN_VW              (+1.0f)     /* 左打杆 = 逆时针 */
+#define CMD_RC_CH_VW                2           /* rc.ch3：左摇杆水平，自转 */
+#define CMD_RC_SIGN_VX              (-1.0f)     /* 右水平，方向待打杆确认 */
+#define CMD_RC_SIGN_VY              (+1.0f)     /* 右竖直，前推为正 */
+#define CMD_RC_SIGN_VW              (+1.0f)     /* 左水平，方向待打杆确认 */
 
 #define CMD_RC_RATIO_X              0.5f
 #define CMD_RC_RATIO_Y              0.8f
@@ -202,6 +201,14 @@ typedef struct
 #define CMD_SPIN_VW                 3.0f        /* rad/s */
 #define CMD_RC_ACC_XY               2.0f        /* mm/s per ms */
 #define CMD_RC_ACC_W                0.005f      /* rad/s per ms */
+
+/* -------------------------------- 对接层参数 ------------------------------ */
+/* sw2 下档：底盘降速平移，左摇杆改控丝杆（竖直）与 yaw（水平） */
+#define CMD_AUX_MAX_VX              1000.0f     /* 对接层前后限速 mm/s */
+#define CMD_AUX_MAX_VY              1000.0f     /* 对接层左右限速 mm/s */
+#define CMD_AUX_YAW_MAX_DPS         60.0f       /* yaw 手动满偏角速度 */
+#define CMD_AUX_YAW_DEADBAND        40          /* yaw 手动死区 */
+#define CMD_AUX_ROD_DEADBAND        60          /* 丝杆死区 */
 
 /* 起步软启动：指令零延时，只限制起步阶段的电流上限。
  * 目标从 0 变为非 0 后 CHS_LAUNCH_MS 内，输出上限从 RATIO 线性放开到 100% */
