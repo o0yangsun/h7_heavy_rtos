@@ -19,7 +19,7 @@
 #define ENABLE_FRICTION                 1   /* 三个摩擦轮，CAN3 */
 #define ENABLE_TRIGGER                  1   /* 拨弹电机，CAN2 */
 #define ENABLE_REFEREE                  1   /* 裁判系统，USART1 DMA 空闲中断 */
-#define ENABLE_SPECIAL                  0   /* 气泵和泄压阀 */
+#define ENABLE_SPECIAL_ROD              1   /* 两个 2006 同步驱动丝杆，CAN2 */
 #define ENABLE_TRANSMISSION             1   /* 小电脑链路总开关 */
 #define TRANS_BACKEND_USB               1   /* 1：USB CDC，0：USART10 */
 #define TRANS_RX_ENABLE                 1   /* 解析小电脑下行帧 */

@@ -133,12 +133,21 @@ static void cmd_rc_apply(void)
 }
 
 #if ENABLE_AUX_LAYER
+static volatile uint8_t s_rod_armed = 0U;      /* 1 = ch4 已回中，允许丝杆响应 */
+
 /**
  * @brief sw2 下档进入对接层，其余档位退出
+ * @note  进层后先要求 ch4 回中，避免接管瞬间丝杆抽动
  */
 static void cmd_aux_apply(uint8_t rc_online)
 {
-    s_aux_layer = ((rc_online != 0U) && (s_rc.sw2 == RC_DN)) ? 1U : 0U;
+    uint8_t layer = ((rc_online != 0U) && (s_rc.sw2 == RC_DN)) ? 1U : 0U;
+
+    if (layer != s_aux_layer)
+    {
+        s_aux_layer = layer;
+        s_rod_armed = 0U;
+    }
 }
 #endif
 
@@ -293,9 +302,15 @@ int16_t cmd_get_rod_cmd(void)
 
     if (s_aux_layer == 0U)
     {
+        s_rod_armed = 0U;
         return 0;
     }
     if ((ch4 <= CMD_AUX_ROD_DEADBAND) && (ch4 >= -CMD_AUX_ROD_DEADBAND))
+    {
+        s_rod_armed = 1U;
+        return 0;
+    }
+    if (s_rod_armed == 0U)
     {
         return 0;
     }

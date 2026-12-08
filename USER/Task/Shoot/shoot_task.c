@@ -569,6 +569,13 @@ void StartShootTask(void const *argument)
             int16_t  ch4    = cmd_get_ch4();
             uint32_t now_ms = HAL_GetTick();
 
+            /* 对接层内 ch4 归丝杆：保持未武装，退出后必须回中才允许单发 */
+            if (cmd_get_aux_layer() != 0U)
+            {
+                s_ch4_armed = 0U;
+                ch4         = 0;
+            }
+
             if (ch4 > TRIGGER_CH_SINGLE)
             {
                 if ((s_ch4_armed != 0U)

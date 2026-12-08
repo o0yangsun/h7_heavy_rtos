@@ -286,7 +286,36 @@ typedef struct
 
 /* ------------------------------ 特殊机构参数 ------------------------------ */
 #define SPECIAL_PERIOD_MS           20U
-#define SPECIAL_PRECHARGE_MS        300U
+/* CAN2 上两个 M2006 + C610：ID5/ID6 占 0x1FF 槽 0/1，反馈 0x205/0x206。
+ * 与 yaw（GM6020 ID3，0x1FF 槽 2）、拨弹（M3508 ID1，0x200 槽 0）互不冲突。 */
+#define ROD_CAN_BUS                 CAN_SPECIAL
+#define ROD_ID_MASTER               5U
+#define ROD_ID_SLAVE                6U
+#define ROD_GEAR_RATIO              36.0f
+/* 两电机对称安装，从机符号取 -1 */
+#define ROD_SIGN_MASTER             (+1.0f)
+#define ROD_SIGN_SLAVE              (-1.0f)
+/* 遥控满偏对应的输出轴转速，正为伸出 */
+#define ROD_CMD_MAX                 660.0f
+#define ROD_MAX_OUT_RPM             150.0f
+/* 速度环：输入转子 rpm，输出电流 */
+#define ROD_SPEED_KP                60.0f
+#define ROD_SPEED_KI                1.0f
+#define ROD_SPEED_ILIM              6000.0f
+#define ROD_CURRENT_MAX             10000.0f
+/* 从机电流跟随比例，略低于 1 避免从机顶死机械 */
+#define ROD_SLAVE_RATIO             0.95f
+/* 软限位：输出轴累计角度，按实际行程标定 */
+#define ROD_LIMIT_DEG               18000.0f
+#define ROD_LIMIT_SLOW_DEG          3000.0f
+/* 两电机角度差保护，超过即停机 */
+#define ROD_ANGLE_DIFF_MAX          8.0f
+/* 堵转：电流大且转子转速低持续该时间则停机 */
+#define ROD_STALL_CURRENT           7000.0f
+#define ROD_STALL_RPM               200.0f
+#define ROD_STALL_MS                200U
+/* 目标斜坡，避免点动瞬间电流突变 */
+#define ROD_ACC_RPM_PER_MS          2.0f
 
 /* -------------------------------- 发射参数 -------------------------------- */
 #define SHOOT_PERIOD_MS             100U
