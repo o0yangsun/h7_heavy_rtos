@@ -220,7 +220,7 @@ typedef struct
 
 /* -------------------------------- 功率参数 -------------------------------- */
 #define POWER_PERIOD_MS             10U
-#define POWER_LIMIT_W               47.0f       /* 主控硬上限，比较对象是电池侧 Pbat */
+#define POWER_LIMIT_W               47.0f       /* 裁判离线时的回落上限；比较对象是电池侧 Pbat */
 #define SUPERCAP_BUDGET_W           47.0f       /* 下发给超电板的电池侧功率预算 W，板端目标 = 45W */
 #define POWER_BUFFER_MAX_J          60.0f
 /* 功率一阶低通系数：超电上报的 Pbat+Pcap 在充放电切换时会跳变，
@@ -321,8 +321,8 @@ typedef struct
 #define TRIGGER_ID                  1U
 #define TRIGGER_GEAR_RATIO          (3591.0f / 187.0f)
 /* 拨弹盘转向修正：目标角与反馈同在物理域，符号只作用于最终电流输出。
- * 取 -1 表示正电流驱动拨弹盘反转，与原装方向相反时使用。 */
-#define TRIGGER_FORWARD_SIGN        (-1.0f)
+ * 取 +1 为原始方向，取 -1 表示正电流驱动拨弹盘反转。 */
+#define TRIGGER_FORWARD_SIGN        (+1.0f)
 
 /* 单发拨弹盘的机械转角，换算到电机轴需乘减速比 */
 #define TRIGGER_SHOT_DEG            120.0f

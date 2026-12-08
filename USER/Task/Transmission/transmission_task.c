@@ -37,9 +37,10 @@ static float              s_yaw_vel_last_dps;
 static uint32_t           s_yaw_vel_last_ms;
 static float              s_yaw_acc_lpf_dps2;
 
-/* 发射机构与裁判系统未接入：0x24 使用安全占位值。
- * can_fire 固定 0；拒绝原因填“裁判未就绪”；弹速无测速保持 0；
- * launcher_state 未知填 255。接入 shoot_task 后替换这些宏。 */
+/* 0x24 是发射许可上报，不是开火命令：can_fire 只表示允许开火，击发由 shoot_task 决定。
+ * 接入后 can_fire 取摩擦轮到位、拨盘就绪、裁判在线、热量未超限四项的与，
+ * reject_reason 按 docs/0x24_reject_reason.md 的判定顺序取第一个未满足项。
+ * 未接入前保持不可开火占位，弹速无测速填 0，launcher_state 未知填 255。 */
 #define TRANS_SHOOT_CAN_FIRE_PLACEHOLDER        0U
 #define TRANS_SHOOT_REJECT_PLACEHOLDER          ((uint8_t)TRANS_SHOOT_REJECT_REFEREE_NOT_READY)
 #define TRANS_SHOOT_BULLET_SPEED_PLACEHOLDER    0U
@@ -317,8 +318,9 @@ void StartTransmissionTask(void const *argument)
                 uint8_t plen;
 
                 last_tx_23 = now;
-                /* 云台 IMU 尚未接入：fdb 当前来自编码器。
-                 * 云台离线时保持最后连续角，0x23 的 yaw/pitch 可能为 0。 */
+                /* GIM_USE_IMU_FEEDBACK=0 时 fdb 的 yaw/pitch 来自电机编码器，
+                 * 是相对中位角，不是 IMU 绝对角，底盘转动后不保持绝对方位；
+                 * 云台离线时沿用上次连续角。 */
                 gimbal_get_fdb(&fdb);
 
                 if (fdb.online[0] != false)

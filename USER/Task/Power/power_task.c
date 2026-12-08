@@ -20,6 +20,7 @@
 #include "supercap_task.h"
 #include "ina226.h"
 #include "chassis_task.h"
+#include "referee_system.h"
 
 #include <string.h>
 
@@ -33,6 +34,24 @@ static float       s_power_lpf = 0.0f;
 static float       s_power_peak = 0.0f;
 
 /* ------------------------------- 内部函数 -------------------------------- */
+
+/**
+ * @brief 当前生效的底盘功率上限
+ * @return 裁判在线且已收到 0x0201 时取裁判下发值，否则取 POWER_LIMIT_W
+ */
+static float power_limit_w(void)
+{
+#if ENABLE_REFEREE
+    uint16_t limit = referee_get_chassis_power_limit();     /* 离线或未收到帧返回 0 */
+
+    if (limit != 0U)
+    {
+        return (float)limit;
+    }
+#endif
+
+    return POWER_LIMIT_W;
+}
 
 /**
  * @brief 读一次母线电压和电流
@@ -122,16 +141,21 @@ void StartPowerTask(void const *argument)
     supercap_init();
 #endif
 
-    log_printf("[PWR] up: %uHz, ina226=%d supercap=%d limit=%.0fW\r\n",
+    log_printf("[PWR] up: %uHz, ina226=%d supercap=%d limit=%.0fW referee=%d\r\n",
                (unsigned)(1000U / POWER_PERIOD_MS),
-               (int)ENABLE_INA226, (int)ENABLE_SUPERCAP, (double)POWER_LIMIT_W);
+               (int)ENABLE_INA226, (int)ENABLE_SUPERCAP, (double)POWER_LIMIT_W,
+               (int)ENABLE_REFEREE);
 
     for (;;)
     {
         uint32_t now = HAL_GetTick();
         float    v = 0.0f, i = 0.0f, p;
+        float    limit_w;
 
         task_stat_begin(&s_stat, now);
+
+        /* 上限每周期重取：裁判上线/切换机器人后下发值会变，不能缓存 */
+        limit_w = power_limit_w();
 
 #if ENABLE_SUPERCAP
         /* 超电收发与在线判定，发送周期等于本线程周期 */
@@ -176,12 +200,12 @@ void StartPowerTask(void const *argument)
             {
                 s_scale = 1.0f;
             }
-            else if (p_ctrl > POWER_LIMIT_W)
+            else if (p_ctrl > limit_w)
             {
-                s_scale = float_constrain(POWER_LIMIT_W / p_ctrl, 0.2f, 1.0f);
+                s_scale = float_constrain(limit_w / p_ctrl, 0.2f, 1.0f);
                 g_power_diag.over_cnt++;
             }
-            else if (p_ctrl < (POWER_LIMIT_W * 0.9f))
+            else if (p_ctrl < (limit_w * 0.9f))
             {
                 s_scale = 1.0f;
             }
@@ -194,7 +218,7 @@ void StartPowerTask(void const *argument)
         g_power_diag.current_a  = i;
         g_power_diag.power_w    = p;
         g_power_diag.power_peak = s_power_peak;
-        g_power_diag.buffer_j   = POWER_LIMIT_W - p;    /* 功率余量 W，负数表示超限 */
+        g_power_diag.buffer_j   = limit_w - p;          /* 功率余量 W，负数表示超限 */
         g_power_diag.power_est  = chassis_power_estimate();
         g_power_diag.scale      = s_scale;
 #if ENABLE_SUPERCAP
