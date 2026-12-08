@@ -300,7 +300,7 @@ typedef struct
 #define ROD_SIGN_SLAVE              (-1.0f)
 /* 遥控满偏对应的输出轴转速，正为伸出 */
 #define ROD_CMD_MAX                 660.0f
-#define ROD_MAX_OUT_RPM             60.0f       /* 调试值，确认方向后再放开 */
+#define ROD_MAX_OUT_RPM             120.0f      /* 调试值，确认方向后再放开 */
 /* 速度环：输入转子 rpm，输出电流 */
 #define ROD_SPEED_KP                8.0f        /* 调试值，先保证不发散 */
 #define ROD_SPEED_KI                0.0f
