@@ -79,7 +79,7 @@ shoot_trigger_mode_e shoot_get_trigger_mode(void);
 
 /**
  * @brief 前进一步拨弹
- * @note  仅在 STOP 模式下生效，目标角度累加一个单发转角
+ * @note  连发与反转模式下忽略请求；单发目标最多领先实际角度两发
  */
 void shoot_trigger_once(void);
 

@@ -1,7 +1,9 @@
 /**
   ******************************************************************************
   * @file    ins_task.c
-  * @brief   姿态解算线程实现，详见 ins_task.h
+  * @brief   姿态线程：BMI088 采样、四元数解算与 IMU 温控，1 kHz
+  *
+  *   注意：StartInsTask 为强定义，覆盖 CubeMX 的弱定义，须保留 MX_USB_DEVICE_Init()。
   ******************************************************************************
   */
 
@@ -150,9 +152,6 @@ static void ins_imu_init(void)
 
 /* ------------------------------- 线程入口 -------------------------------- */
 
-/**
- * @brief InsTask 入口
- */
 void StartInsTask(void const *argument)
 {
     uint32_t last_print = 0U;

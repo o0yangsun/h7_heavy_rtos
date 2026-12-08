@@ -1,7 +1,10 @@
 /**
   ******************************************************************************
   * @file    gimbal_task.c
-  * @brief   云台任务实现，详见 gimbal_task.h
+  * @brief   云台线程：yaw 角度环、pitch 速度环，1 kHz
+  *
+  *   流程：状态机生成目标角或目标角速度，控制量在 MotorTask 回调中计算。
+  *   注意：GIM_USE_IMU_FEEDBACK=0 时角度取自编码器；ENABLE_PITCH_OPENLOOP=1 时 pitch 不使用闭环。
   ******************************************************************************
   */
 
@@ -145,10 +148,6 @@ void gimbal_get_fdb(gimbal_fdb_t *out)
 
 /* --------------------------------- 任务入口 -------------------------------- */
 
-/**
- * @brief GimbalTask 入口
- * @note  1kHz，只负责状态机、目标生成和打印，控制量在 MotorTask 中计算。
- */
 void StartGimbalTask(void const *argument)
 {
     gimbal_mode_e last_mode = GIMBAL_MODE_RELAX;

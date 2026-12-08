@@ -1,10 +1,9 @@
 /**
   ******************************************************************************
   * @file    referee_task.c
-  * @brief   裁判系统线程实现，详见 referee_task.h
+  * @brief   裁判线程：周期汇总裁判数据并打印，10 ms 周期
   *
-  *   协议解析在 referee_system 模块里，由 UsartTask 的 DMA 空闲回调驱动，
-  *   本线程只负责周期汇总与打印，不参与收包。
+  *   协议解析在 referee_system 模块，由 UsartTask 的 DMA 空闲回调驱动，本线程不参与收包。
   ******************************************************************************
   */
 
@@ -19,9 +18,6 @@
 
 static task_stat_t s_stat;
 
-/**
- * @brief RefereeTask 入口
- */
 void StartRefereeTask(void const *argument)
 {
     uint32_t last_print = 0U;

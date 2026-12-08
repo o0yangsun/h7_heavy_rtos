@@ -1,7 +1,10 @@
 /**
   ******************************************************************************
   * @file    shoot_task.c
-  * @brief   发射机构线程：三个摩擦轮转速闭环，详见 shoot_task.h
+  * @brief   发射线程：三个摩擦轮速度环与拨弹位置环，100 ms 周期产生目标
+  *
+  *   摩擦轮在 CAN3，拨弹在 CAN2；控制量在 MotorTask 回调中计算。
+  *   注意：摩擦轮与拨盘需显式使能，ch4 上推单发、下推反转。
   ******************************************************************************
   */
 
@@ -479,9 +482,6 @@ static void trigger_update_diag(void)
 
 /* ---------------------------------- 线程 ---------------------------------- */
 
-/**
- * @brief ShootTask 入口
- */
 void StartShootTask(void const *argument)
 {
 #if ENABLE_FRICTION && ENABLE_FRICTION_BENCH && !ENABLE_FRICTION_BY_SW1

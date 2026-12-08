@@ -1,7 +1,10 @@
 /**
   ******************************************************************************
   * @file    chassis_task.c
-  * @brief   底盘任务实现，详见 chassis_task.h
+  * @brief   底盘线程：速度指令转四轮目标转速，1 kHz
+  *
+  *   流程：模式判定 -> 麦轮解算 -> 写四轮目标转速，速度环在 MotorTask 回调中执行。
+  *   注意：目标转速按 PowerTask 给出的功率比例缩放；StartChassisTask 覆盖 CubeMX 的 weak 版本。
   ******************************************************************************
   */
 
@@ -129,10 +132,6 @@ void chassis_get_fdb(chassis_fdb_t *out)
 
 /* --------------------------------- 任务入口 -------------------------------- */
 
-/**
- * @brief ChassisTask 入口（覆盖 CubeMX 生成的 weak 版本）
- * @note  1kHz。速度环在 MotorTask 的 1kHz 回调里算，这里只做解算、模式、打印。
- */
 void StartChassisTask(void const *argument)
 {
     uint32_t last_print = 0;

@@ -14,7 +14,7 @@
 /* UART5   100000 8E1  DBUS 遥控
  * UART7   115200      日志
  * USART10 115200      无线链路
- * USART1  915200/115200 舵机总线，当前复用为裁判系统（referee_uart_start 会改波特率） */
+ * USART1  115200      裁判系统，CubeMX 初始化为舵机总线 921600，referee_uart_start 改为 115200 */
 #define REFEREE_UART_INSTANCE       USART1
 #define REFEREE_UART_HANDLE         huart1
 #define REFEREE_UART_BAUDRATE       115200U
