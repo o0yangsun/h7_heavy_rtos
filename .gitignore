@@ -51,3 +51,9 @@ Thumbs.db
 
 # Keep the build entry script
 !build.bat
+
+# Sampling logs
+logs/
+
+# Host test output
+tests/host/out/
