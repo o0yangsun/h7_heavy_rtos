@@ -94,6 +94,18 @@ static int16_t rod_ctrl_cb(const dj_motor_measure_t *m, void *ctx)
         return 0;
     }
 
+#if ROD_OPENLOOP_TEST
+    /* 开环方波：正负各保持 2 s，用于确认正电流对应的转速方向 */
+    {
+        uint32_t t = HAL_GetTick() / 2000U;
+
+        r->act_rpm = m->speed_rpm_f;
+        r->out     = ((t & 1U) != 0U) ? -(int16_t)ROD_TEST_CURRENT
+                                      : (int16_t)ROD_TEST_CURRENT;
+        return r->out;
+    }
+#endif
+
     if (s_fault != 0U)
     {
         if (r->pid_speed != NULL)
@@ -106,8 +118,10 @@ static int16_t rod_ctrl_cb(const dj_motor_measure_t *m, void *ctx)
         return 0;
     }
 
-    r->total_deg = m->total_angle * r->sign;
-    r->act_rpm   = m->speed_rpm_f * r->sign;
+    /* 反馈保持原始方向，sign 只作用于输出：
+     * 该电机正电流对应负转速，若反馈和输出同时取反会抵消，环路仍为正反馈 */
+    r->total_deg = m->total_angle;
+    r->act_rpm   = m->speed_rpm_f;
 
     if (r == &s_rod[ROD_MASTER])
     {

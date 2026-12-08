@@ -293,16 +293,17 @@ typedef struct
 #define ROD_ID_SLAVE                6U      /* 第二台预留 */
 #define ROD_MOTOR_NUM               1U      /* 已接入的电机数量，单机调试取 1 */
 #define ROD_GEAR_RATIO              36.0f
-/* 实测正电流对应负转速，主机取 -1 才能形成负反馈；
+/* 输出方向修正，只作用于电流输出，不参与反馈换算。
+ * 开环实测正电流对应正转速，主机取 +1；
  * 两电机对称安装，从机方向与主机相反 */
-#define ROD_SIGN_MASTER             (-1.0f)
-#define ROD_SIGN_SLAVE              (+1.0f)
+#define ROD_SIGN_MASTER             (+1.0f)
+#define ROD_SIGN_SLAVE              (-1.0f)
 /* 遥控满偏对应的输出轴转速，正为伸出 */
 #define ROD_CMD_MAX                 660.0f
-#define ROD_MAX_OUT_RPM             150.0f
+#define ROD_MAX_OUT_RPM             60.0f       /* 调试值，确认方向后再放开 */
 /* 速度环：输入转子 rpm，输出电流 */
-#define ROD_SPEED_KP                60.0f
-#define ROD_SPEED_KI                1.0f
+#define ROD_SPEED_KP                8.0f        /* 调试值，先保证不发散 */
+#define ROD_SPEED_KI                0.0f
 #define ROD_SPEED_ILIM              6000.0f
 #define ROD_CURRENT_MAX             10000.0f
 /* 从机电流跟随比例，略低于 1 避免从机顶死机械 */
@@ -318,6 +319,8 @@ typedef struct
 #define ROD_STALL_MS                200U
 /* 目标斜坡，避免点动瞬间电流突变 */
 #define ROD_ACC_RPM_PER_MS          2.0f
+/* 开环测试电流，正负各保持 2 s */
+#define ROD_TEST_CURRENT            1500.0f
 
 /* -------------------------------- 发射参数 -------------------------------- */
 #define SHOOT_PERIOD_MS             100U
