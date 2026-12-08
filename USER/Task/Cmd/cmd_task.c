@@ -64,12 +64,10 @@ static int16_t cmd_rc_get_ch(uint8_t ch)
 }
 
 /**
- * @brief 遥控通道到底盘速度（日本手）
+ * @brief 遥控通道到底盘速度
  *
- *   vx = ch2 * 0.5  / 660 * 5000   (mm/s)
- *   vy = -ch1 * 0.8 / 660 * 5000   (mm/s)
- *   vw = -ch3 * 0.85 / 660 * 8     (rad/s)
- *   小陀螺模式下 vw 固定为 CMD_SPIN_VW
+ *   通道、符号与比例见 CMD_RC_CH_* / CMD_RC_SIGN_* / CMD_RC_RATIO_*；
+ *   小陀螺模式下 vw 固定为 CMD_SPIN_VW。
  */
 static void cmd_rc_apply(void)
 {
