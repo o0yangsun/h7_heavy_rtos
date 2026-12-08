@@ -459,6 +459,27 @@ static float ecd_to_rel_deg(uint16_t ecd, uint16_t center)
  * @brief 单轴串级控制
  * @note  角度环输出目标角速度，速度环输出 ±30000 电压。
  */
+/**
+ * @brief yaw 输出限幅
+ * @param out 控制量，GM6020 为电压
+ * @return 按当前状态限幅后的输出
+ */
+static int16_t yaw_limit(int16_t out)
+{
+    float lim = (s_yaw_manual_dps != 0.0f) ? GIM_YAW_MANUAL_MAX_OUT : GIM_YAW_HOLD_MAX_OUT;
+
+    if ((float)out > lim)
+    {
+        return (int16_t)lim;
+    }
+    if ((float)out < -lim)
+    {
+        return (int16_t)-lim;
+    }
+
+    return out;
+}
+
 static int16_t axis_control(gim_axis_t *ax, const dj_motor_measure_t *m)
 {
     uint8_t axis;
@@ -584,7 +605,7 @@ static int16_t axis_control(gim_axis_t *ax, const dj_motor_measure_t *m)
         ref_rpm = s_yaw_manual_dps / RPM_2_ANGLE_PER_SEC * s_axis_cfg[axis].gear;
         pid_clear(ax->pid_angle);
         out  = pid_calculate(ax->pid_speed, rpm, ref_rpm);
-        send = (int16_t)(out * ax->sign);
+        send = yaw_limit((int16_t)(out * ax->sign));
         ax->out_volt = send;
         return send;
     }
@@ -695,6 +716,12 @@ static int16_t axis_control(gim_axis_t *ax, const dj_motor_measure_t *m)
     }
 
     send = (int16_t)(out * ax->sign);
+
+    if (axis == AXIS_YAW)
+    {
+        send = yaw_limit(send);
+    }
+
     ax->out_volt = send;
 
     return send;

@@ -135,6 +135,9 @@ typedef struct
 #define YAW_SPEED_KI                12.0f
 #define YAW_SPEED_ILIM              8000.0f
 #define YAW_MAX_VOLT                20000.0f
+/* yaw 出力上限：保持与手动分别设限，避免长时间大电流发热 */
+#define GIM_YAW_HOLD_MAX_OUT        8000.0f
+#define GIM_YAW_MANUAL_MAX_OUT      12000.0f
 
 /* pitch 速度环：M3508 直驱，转子转速闭环，输出电流 ±16384。
  * 拨轮直接给目标角速度，回中即停，不依赖角度反馈。
