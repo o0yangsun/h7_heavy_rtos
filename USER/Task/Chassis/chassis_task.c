@@ -4,7 +4,7 @@
   * @brief   底盘线程：速度指令转四轮目标转速，1 kHz
   *
   *   流程：模式判定 -> 麦轮解算 -> 写四轮目标转速，速度环在 MotorTask 回调中执行。
-  *   注意：目标转速按 PowerTask 给出的功率比例缩放；StartChassisTask 覆盖 CubeMX 的 weak 版本。
+  *   注意：输出电流按 PowerTask 给出的功率比例缩放；StartChassisTask 覆盖 CubeMX 的 weak 版本。
   ******************************************************************************
   */
 

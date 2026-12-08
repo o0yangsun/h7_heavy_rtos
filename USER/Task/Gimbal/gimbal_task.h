@@ -48,7 +48,7 @@ void gimbal_set_mode(gimbal_mode_e mode);
 
 /**
  * @brief 设置目标角度（相对中位，单位 °）
- * @note  pitch 自动限幅到机械行程内
+ * @note  yaw 与 pitch 都限幅到机械行程内；当前 pitch 由速度环驱动，目标角不参与控制
  */
 void gimbal_set_target(float yaw_deg, float pitch_deg);
 

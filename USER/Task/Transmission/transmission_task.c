@@ -4,6 +4,9 @@
   * @brief   小电脑链路线程：BCP 帧收发与指令快照，1 ms 周期
   *
   *   下行解析 0x22 视觉、0x12 底盘、0xF0 心跳；上行 10 ms 发 0x23、100 ms 发 0x24。
+  *   0x24 的 can_fire 与 reject_reason 由 shoot_task 统一判定后提供，本线程只做序列化；
+  *   判定顺序为裁判在线、遥控在线、设备离线、摩擦轮到位、热量、拨盘就绪；
+  *   许可置 1 需连续满足 200 ms，任一条件失效立即置 0；裁判离线默认禁止开火。
   ******************************************************************************
   */
 
@@ -39,9 +42,7 @@ static float              s_yaw_vel_last_dps;
 static uint32_t           s_yaw_vel_last_ms;
 static float              s_yaw_acc_lpf_dps2;
 
-/* 0x24 是发射许可上报，不是开火命令：can_fire 只表示允许开火，击发由 shoot_task 决定。
- * 接入后 can_fire 取摩擦轮到位、拨盘就绪、裁判在线、热量未超限四项的与，
- * reject_reason 按 docs/0x24_reject_reason.md 的判定顺序取第一个未满足项。
+/* 0x24 是发射许可上报，不是开火命令：击发仍由 shoot_task 按遥控执行。
  * 未接入前保持不可开火占位，弹速无测速填 0，launcher_state 未知填 255。 */
 #define TRANS_SHOOT_CAN_FIRE_PLACEHOLDER        0U
 #define TRANS_SHOOT_REJECT_PLACEHOLDER          ((uint8_t)TRANS_SHOOT_REJECT_REFEREE_NOT_READY)
