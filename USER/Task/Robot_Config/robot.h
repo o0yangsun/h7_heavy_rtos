@@ -384,8 +384,8 @@ typedef struct
 
 /* 连发转速与反转到位的判定容差 */
 #define TRIGGER_AUTO_RPM            2000.0f
-/* 反转取连发的一半，退弹更平缓，避免弹链被拉散 */
-#define TRIGGER_REVERSE_RPM         1000.0f
+/* 反转速度约为连发的三分之一，退弹更平缓，避免弹链被拉散 */
+#define TRIGGER_REVERSE_RPM         667.0f
 #define TRIGGER_POS_TOL_DEG         30.0f
 
 /* 目标与反馈角度偏差超过该值视为状态异常，重置目标止损。
