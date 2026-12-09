@@ -409,6 +409,11 @@ typedef struct
 
 /* 起转与换向屏蔽，避免瞬态误判 */
 #define SHOOT_STALL_BLANK_MS        200U
+/* 卡弹自动退弹：堵转后反转该时长，按手动操作经验取 0.5 s；
+ * 长时间反转会卡死弹链，超过重试次数后锁定等人工处理 */
+#define TRIGGER_RETRACT_MS          500U
+#define TRIGGER_RETRY_WINDOW_MS     5000U
+#define TRIGGER_RETRY_MAX           3U
 /* 故障后松杆保持 STOP 该时长才清除 */
 #define SHOOT_FAULT_RECOVER_MS      2000U
 /* 拨盘到位判据，用于发射许可 */

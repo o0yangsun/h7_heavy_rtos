@@ -56,6 +56,10 @@ static uint32_t         s_stall_t0_fric[SHOOT_FRIC_NUM];
 static uint32_t         s_blank_t0 = 0U;
 static uint32_t         s_recover_t0 = 0U;
 static float            s_last_ref_rpm = 0.0f;
+static volatile uint8_t s_retract_req = 0U;
+static uint32_t         s_retract_t0 = 0U;
+static uint32_t         s_retract_cnt = 0U;
+static uint32_t         s_last_retract_ms = 0U;
 #endif
 
 static fric_wheel_t     s_fric[FRIC_NUM];
@@ -589,6 +593,7 @@ static int16_t trigger_ctrl_cb(const dj_motor_measure_t *m, void *ctx)
         else if ((HAL_GetTick() - s_stall_t0_trigger) >= TRIGGER_STALL_MS)
         {
             s_fault |= SHOOT_FAULT_TRIGGER_STALL;
+            s_retract_req = 1U;     /* 请求自动退弹，由线程执行 */
         }
     }
     else
@@ -730,8 +735,50 @@ void StartShootTask(void const *argument)
 #endif
 
 #if ENABLE_TRIGGER
+#if ENABLE_SHOOT_PROTECT
+        /* 自动退弹：堵转后反转固定时长，期间忽略遥控；
+         * 窗口内重复卡弹超过次数后锁定，等人工处理 */
+        {
+            uint32_t now_ms = HAL_GetTick();
+
+            if (s_retract_req != 0U)
+            {
+                s_retract_req = 0U;
+
+                if (s_retract_cnt < TRIGGER_RETRY_MAX)
+                {
+                    s_retract_cnt++;
+                    s_last_retract_ms  = now_ms;
+                    s_fault           &= (uint8_t)~SHOOT_FAULT_TRIGGER_STALL;
+                    s_stall_t0_trigger = 0U;
+                    s_retract_t0       = now_ms;
+                    shoot_set_trigger_mode(TRIGGER_MODE_REVERSE);
+                }
+                else
+                {
+                    s_fault |= SHOOT_FAULT_TRIGGER_STALL;
+                }
+            }
+
+            if ((s_retract_t0 != 0U) && ((now_ms - s_retract_t0) >= TRIGGER_RETRACT_MS))
+            {
+                s_retract_t0       = 0U;
+                s_stall_t0_trigger = 0U;
+                shoot_set_trigger_mode(TRIGGER_MODE_STOP);
+            }
+
+            if ((s_retract_cnt > 0U) && ((now_ms - s_last_retract_ms) > TRIGGER_RETRY_WINDOW_MS))
+            {
+                s_retract_cnt = 0U;
+            }
+        }
+#endif
+
         /* ch4 上推一次前进一步，须回落到 REARM 以下才允许下一次；
          * 下推持续反转，回中保持当前位置 */
+#if ENABLE_SHOOT_PROTECT
+        if (s_retract_t0 == 0U)
+#endif
         {
             int16_t  ch4    = cmd_get_ch4();
             uint32_t now_ms = HAL_GetTick();
