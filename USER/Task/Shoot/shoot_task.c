@@ -447,7 +447,7 @@ static int16_t trigger_ctrl_cb(const dj_motor_measure_t *m, void *ctx)
             break;
 
         case TRIGGER_MODE_REVERSE:
-            ref_rpm = -TRIGGER_AUTO_RPM;
+            ref_rpm = -TRIGGER_REVERSE_RPM;
             pid_clear(t->pid_angle);
             break;
 
