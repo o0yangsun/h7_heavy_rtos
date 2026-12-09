@@ -26,6 +26,11 @@ typedef enum
     TRIGGER_MODE_REVERSE,       /**< 反转：定速倒转，用于清卡弹 */
 } shoot_trigger_mode_e;
 
+/** 发射故障位 */
+#define SHOOT_FAULT_FRIC_STALL      0x01U   /**< 摩擦轮堵转 */
+#define SHOOT_FAULT_TRIGGER_STALL   0x02U   /**< 拨盘堵转 */
+#define SHOOT_FAULT_OVERHEAT        0x04U   /**< 电机温度超限 */
+
 /** 运行诊断信息 */
 typedef struct
 {
@@ -39,6 +44,11 @@ typedef struct
     int16_t  trigger_out;                   /**< 拨弹电流输出 */
     uint8_t  trigger_mode;                  /**< shoot_trigger_mode_e */
     uint8_t  trigger_online;
+
+    uint8_t  fault;                         /**< SHOOT_FAULT_* 位或，0 表示正常 */
+    uint8_t  trigger_ready;                 /**< 1 = 拨盘到位，可击发 */
+    int16_t  trigger_temp;                  /**< 拨盘电机温度 °C */
+    int16_t  fric_temp_max;                 /**< 三个摩擦轮最高温 °C */
 
     uint32_t loop_cnt;
     uint8_t  enabled;
@@ -82,6 +92,18 @@ shoot_trigger_mode_e shoot_get_trigger_mode(void);
  * @note  连发与反转模式下忽略请求；单发目标最多领先实际角度两发
  */
 void shoot_trigger_once(void);
+
+/**
+ * @brief 发射机构故障位
+ * @return SHOOT_FAULT_* 的按位或，0 表示正常
+ */
+uint8_t shoot_get_fault(void);
+
+/**
+ * @brief 发射许可
+ * @return 1 = 无故障且拨盘到位可击发，0 = 禁止
+ */
+uint8_t shoot_get_ready(void);
 
 #ifdef __cplusplus
 }

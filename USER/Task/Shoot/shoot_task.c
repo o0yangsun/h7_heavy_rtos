@@ -47,6 +47,17 @@ typedef struct
 
 volatile shoot_diag_t g_shoot_diag;
 
+#if ENABLE_SHOOT_PROTECT
+static volatile uint8_t s_fault = 0U;
+static volatile int16_t s_trigger_temp = 0;
+static volatile int16_t s_fric_temp_max = 0;
+static uint32_t         s_stall_t0_trigger = 0U;
+static uint32_t         s_stall_t0_fric[SHOOT_FRIC_NUM];
+static uint32_t         s_blank_t0 = 0U;
+static uint32_t         s_recover_t0 = 0U;
+static float            s_last_ref_rpm = 0.0f;
+#endif
+
 static fric_wheel_t     s_fric[FRIC_NUM];
 static volatile float   s_ref_out_rpm = 0.0f;
 static volatile uint8_t s_enabled = 0U;
@@ -82,6 +93,29 @@ static void    fric_update_diag(void);
 static void    trigger_init(void);
 static int16_t trigger_ctrl_cb(const dj_motor_measure_t *m, void *ctx);
 static void    trigger_update_diag(void);
+#endif
+
+#if ENABLE_SHOOT_PROTECT
+/**
+ * @brief 按电机温度计算输出系数
+ * @param temp 电调上报温度 °C
+ * @return 1.0 正常，降额区线性压到 SHOOT_TEMP_DERATE_MIN，超停机点为 0
+ */
+static float shoot_temp_scale(int16_t temp)
+{
+    if ((float)temp <= (float)SHOOT_TEMP_DERATE_C)
+    {
+        return 1.0f;
+    }
+    if ((float)temp >= (float)SHOOT_TEMP_CUTOFF_C)
+    {
+        return 0.0f;
+    }
+
+    return 1.0f - (1.0f - SHOOT_TEMP_DERATE_MIN)
+                  * ((float)temp - (float)SHOOT_TEMP_DERATE_C)
+                  / ((float)SHOOT_TEMP_CUTOFF_C - (float)SHOOT_TEMP_DERATE_C);
+}
 #endif
 
 /* ---------------------------------- 接口 ---------------------------------- */
@@ -208,6 +242,27 @@ void shoot_trigger_once(void)
 #endif
 }
 
+uint8_t shoot_get_fault(void)
+{
+#if ENABLE_SHOOT_PROTECT
+    return s_fault;
+#else
+    return 0U;
+#endif
+}
+
+uint8_t shoot_get_ready(void)
+{
+#if ENABLE_SHOOT_PROTECT
+    if (s_fault != 0U)
+    {
+        return 0U;
+    }
+#endif
+
+    return g_shoot_diag.trigger_ready;
+}
+
 #if ENABLE_FRICTION
 
 /* --------------------------------- 内部实现 -------------------------------- */
@@ -303,6 +358,42 @@ static int16_t fric_ctrl_cb(const dj_motor_measure_t *m, void *ctx)
         }
     }
 
+#if ENABLE_SHOOT_PROTECT
+    {
+        uint8_t idx = (uint8_t)(w - s_fric);
+
+        if ((float)m->temperature >= (float)SHOOT_TEMP_CUTOFF_C)
+        {
+            s_fault |= SHOOT_FAULT_OVERHEAT;
+        }
+
+        out *= shoot_temp_scale(m->temperature);
+
+        if ((fabsf(out) > FRIC_STALL_CURRENT) && (fabsf(rotor_rpm) < FRIC_STALL_RPM))
+        {
+            if (s_stall_t0_fric[idx] == 0U)
+            {
+                s_stall_t0_fric[idx] = HAL_GetTick();
+            }
+            else if ((HAL_GetTick() - s_stall_t0_fric[idx]) >= FRIC_STALL_MS)
+            {
+                s_fault |= SHOOT_FAULT_FRIC_STALL;
+            }
+        }
+        else
+        {
+            s_stall_t0_fric[idx] = 0U;
+        }
+
+        if ((s_fault & (SHOOT_FAULT_FRIC_STALL | SHOOT_FAULT_OVERHEAT)) != 0U)
+        {
+            pid_clear(w->pid_speed);
+            w->out = 0;
+            return 0;
+        }
+    }
+#endif
+
     if (w->dir < 0.0f)
     {
         out = -out;
@@ -329,6 +420,9 @@ static void fric_update_diag(void)
 {
     uint8_t i;
     uint8_t mask = 0U;
+#if ENABLE_SHOOT_PROTECT
+    int16_t tmax = 0;
+#endif
 
     for (i = 0; i < FRIC_NUM; i++)
     {
@@ -339,10 +433,22 @@ static void fric_update_diag(void)
         if ((s_fric[i].motor != NULL) && s_fric[i].motor->measure.online)
         {
             mask |= (uint8_t)(1U << i);
+
+#if ENABLE_SHOOT_PROTECT
+            if (s_fric[i].motor->measure.temperature > tmax)
+            {
+                tmax = s_fric[i].motor->measure.temperature;
+            }
+#endif
         }
     }
 
     g_shoot_diag.online_mask = mask;
+
+#if ENABLE_SHOOT_PROTECT
+    s_fric_temp_max            = tmax;
+    g_shoot_diag.fric_temp_max = tmax;
+#endif
 }
 
 #endif /* ENABLE_FRICTION */
@@ -460,6 +566,51 @@ static int16_t trigger_ctrl_cb(const dj_motor_measure_t *m, void *ctx)
 
     out = pid_calculate(t->pid_speed, rpm_meas, ref_rpm);
 
+#if ENABLE_SHOOT_PROTECT
+    s_trigger_temp = m->temperature;
+
+    /* 起转与换向先屏蔽，避免瞬态电流被判成堵转 */
+    if ((ref_rpm != 0.0f)
+        && ((s_last_ref_rpm == 0.0f) || ((ref_rpm > 0.0f) != (s_last_ref_rpm > 0.0f))))
+    {
+        s_blank_t0 = HAL_GetTick();
+    }
+    s_last_ref_rpm = ref_rpm;
+
+    if (((HAL_GetTick() - s_blank_t0) >= SHOOT_STALL_BLANK_MS)
+        && (fabsf(out) > TRIGGER_STALL_CURRENT)
+        && (fabsf(rpm_meas) < TRIGGER_STALL_RPM))
+    {
+        if (s_stall_t0_trigger == 0U)
+        {
+            s_stall_t0_trigger = HAL_GetTick();
+        }
+        else if ((HAL_GetTick() - s_stall_t0_trigger) >= TRIGGER_STALL_MS)
+        {
+            s_fault |= SHOOT_FAULT_TRIGGER_STALL;
+        }
+    }
+    else
+    {
+        s_stall_t0_trigger = 0U;
+    }
+
+    /* 超温只置位，回落统一在线程里按拨盘与摩擦轮的最高温清除 */
+    if ((float)m->temperature >= (float)SHOOT_TEMP_CUTOFF_C)
+    {
+        s_fault |= SHOOT_FAULT_OVERHEAT;
+    }
+
+    out *= shoot_temp_scale(m->temperature);
+
+    if (s_fault != 0U)
+    {
+        pid_clear(t->pid_angle);
+        pid_clear(t->pid_speed);
+        out = 0.0f;
+    }
+#endif
+
     t->out = (int16_t)(out * TRIGGER_FORWARD_SIGN);
 
     return t->out;
@@ -468,6 +619,8 @@ static int16_t trigger_ctrl_cb(const dj_motor_measure_t *m, void *ctx)
 /** 刷新拨弹诊断，100ms 调用一次 */
 static void trigger_update_diag(void)
 {
+    float err_deg = TRIGGER_READY_DEG + 1.0f;
+
     g_shoot_diag.trigger_angle  = (s_trigger.motor != NULL)
                                   ? s_trigger.motor->measure.total_angle : 0.0f;
     /* 目标角换算回物理域，便于与实测角度直接对照 */
@@ -476,6 +629,19 @@ static void trigger_update_diag(void)
     g_shoot_diag.trigger_mode   = (uint8_t)s_trigger.mode;
     g_shoot_diag.trigger_online = ((s_trigger.motor != NULL)
                                    && s_trigger.motor->measure.online) ? 1U : 0U;
+
+    if (s_trigger.motor != NULL)
+    {
+        err_deg = fabsf(g_shoot_diag.trigger_target - g_shoot_diag.trigger_angle);
+    }
+
+    g_shoot_diag.trigger_ready = ((g_shoot_diag.trigger_online != 0U)
+                                  && (err_deg <= TRIGGER_READY_DEG)) ? 1U : 0U;
+
+#if ENABLE_SHOOT_PROTECT
+    g_shoot_diag.trigger_temp = s_trigger_temp;
+    g_shoot_diag.fault        = s_fault;
+#endif
 }
 
 #endif /* ENABLE_TRIGGER */
@@ -606,6 +772,45 @@ void StartShootTask(void const *argument)
         }
 
         trigger_update_diag();
+
+#if ENABLE_SHOOT_PROTECT
+        /* 拨盘与摩擦轮都回落到恢复温度以下才清超温位 */
+        {
+            int16_t tmax = (s_trigger_temp > s_fric_temp_max) ? s_trigger_temp : s_fric_temp_max;
+
+            if ((float)tmax <= (float)SHOOT_TEMP_RECOVER_C)
+            {
+                s_fault &= (uint8_t)~SHOOT_FAULT_OVERHEAT;
+            }
+        }
+
+        /* 松杆并持续 2 s 后清故障，避免卡弹后必须拨 sw2 */
+        if (s_fault != 0U)
+        {
+            int16_t ch4_now = cmd_get_ch4();
+
+            if ((ch4_now < TRIGGER_CH_REARM) && (ch4_now > -TRIGGER_CH_REARM)
+                && ((float)s_trigger_temp <= (float)SHOOT_TEMP_RECOVER_C))
+            {
+                if (s_recover_t0 == 0U)
+                {
+                    s_recover_t0 = HAL_GetTick();
+                }
+                else if ((HAL_GetTick() - s_recover_t0) >= SHOOT_FAULT_RECOVER_MS)
+                {
+                    s_fault            = 0U;
+                    s_recover_t0       = 0U;
+                    s_stall_t0_trigger = 0U;
+
+                    memset(s_stall_t0_fric, 0, sizeof(s_stall_t0_fric));
+                }
+            }
+            else
+            {
+                s_recover_t0 = 0U;
+            }
+        }
+#endif
 #endif
 
         g_shoot_diag.loop_cnt = s_stat.loop_cnt;

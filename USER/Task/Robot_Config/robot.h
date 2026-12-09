@@ -386,6 +386,30 @@ typedef struct
 #define TRIGGER_AUTO_RPM            2000.0f
 /* 反转取连发的一半，退弹更平缓，避免弹链被拉散 */
 #define TRIGGER_REVERSE_RPM         1000.0f
+
+/* -------------------------------- 发射保护 -------------------------------- */
+/* 温度降额：超过 DERATE 线性压到 DERATE_MIN，达到 CUTOFF 停机，回落到 RECOVER 以下恢复 */
+#define SHOOT_TEMP_DERATE_C         70
+#define SHOOT_TEMP_CUTOFF_C         85
+#define SHOOT_TEMP_RECOVER_C        65
+#define SHOOT_TEMP_DERATE_MIN       0.3f
+
+/* 拨盘堵转：电流大且转子转速低，持续 STALL_MS 判定 */
+#define TRIGGER_STALL_CURRENT       12000.0f
+#define TRIGGER_STALL_RPM           100.0f
+#define TRIGGER_STALL_MS            300U
+
+/* 摩擦轮堵转 */
+#define FRIC_STALL_CURRENT          12000.0f
+#define FRIC_STALL_RPM              800.0f
+#define FRIC_STALL_MS               500U
+
+/* 起转与换向屏蔽，避免瞬态误判 */
+#define SHOOT_STALL_BLANK_MS        200U
+/* 故障后松杆保持 STOP 该时长才清除 */
+#define SHOOT_FAULT_RECOVER_MS      2000U
+/* 拨盘到位判据，用于发射许可 */
+#define TRIGGER_READY_DEG           5.0f
 #define TRIGGER_POS_TOL_DEG         30.0f
 
 /* 目标与反馈角度偏差超过该值视为状态异常，重置目标止损。

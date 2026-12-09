@@ -4,9 +4,9 @@
   * @brief   小电脑链路线程：BCP 帧收发与指令快照，1 ms 周期
   *
   *   下行解析 0x22 视觉、0x12 底盘、0xF0 心跳；上行 10 ms 发 0x23、100 ms 发 0x24。
-  *   0x24 的 can_fire 与 reject_reason 由 shoot_task 统一判定后提供，本线程只做序列化；
-  *   判定顺序为裁判在线、遥控在线、设备离线、摩擦轮到位、热量、拨盘就绪；
-  *   许可置 1 需连续满足 200 ms，任一条件失效立即置 0；裁判离线默认禁止开火。
+  *   0x24 的 can_fire 与 reject_reason 由 shoot_task 提供，本线程只做序列化：
+  *   有故障时拒绝原因取拨盘故障，无故障但拨盘未到位取拨盘未就绪；
+  *   摩擦轮、热量与裁判判据待接入。
   ******************************************************************************
   */
 
@@ -14,6 +14,7 @@
 #include "trans_frame.h"
 #include "trans_usb.h"
 #include "gimbal_task.h"
+#include "shoot_task.h"
 #include "task_common.h"
 #include "log_uart.h"
 #include "robot.h"
@@ -363,12 +364,32 @@ void StartTransmissionTask(void const *argument)
             {
                 uint8_t payload[TRANS_SHOOT_PAYLOAD_LEN];
                 uint8_t plen;
+                uint8_t can_fire;
+                uint8_t reject;
 
                 last_tx_24 = now;
+
+                /* 许可取自发射模块：故障优先，其次看拨盘是否到位 */
+                if (shoot_get_fault() != 0U)
+                {
+                    can_fire = 0U;
+                    reject   = (uint8_t)TRANS_SHOOT_REJECT_TRIGGER_FAULT;
+                }
+                else if (shoot_get_ready() == 0U)
+                {
+                    can_fire = 0U;
+                    reject   = (uint8_t)TRANS_SHOOT_REJECT_TRIGGER_NOT_READY;
+                }
+                else
+                {
+                    can_fire = 1U;
+                    reject   = (uint8_t)TRANS_SHOOT_REJECT_NONE;
+                }
+
                 plen = trans_msg_build_shoot_status(
                     payload,
-                    TRANS_SHOOT_CAN_FIRE_PLACEHOLDER,
-                    TRANS_SHOOT_REJECT_PLACEHOLDER,
+                    can_fire,
+                    reject,
                     TRANS_SHOOT_BULLET_SPEED_PLACEHOLDER,
                     TRANS_SHOOT_LAUNCHER_STATE_PLACEHOLDER);
                 if (trans_send_frame(TRANS_ID_SHOOT_STATUS, payload, plen) != 0U)
