@@ -290,14 +290,13 @@ typedef struct
  * 与 yaw（GM6020 ID3，0x1FF 槽 2）、拨弹（M3508 ID1，0x200 槽 0）互不冲突。 */
 #define ROD_CAN_BUS                 CAN_SPECIAL
 #define ROD_ID_MASTER               4U      /* 实测拨码 ID4，反馈 0x204 */
-#define ROD_ID_SLAVE                6U      /* 第二台预留 */
-#define ROD_MOTOR_NUM               1U      /* 已接入的电机数量，单机调试取 1 */
+#define ROD_ID_SLAVE                3U      /* 第二台拨码 ID3，反馈 0x203 */
+#define ROD_MOTOR_NUM               2U      /* 已接入的电机数量 */
 #define ROD_GEAR_RATIO              36.0f
 /* 输出方向修正，只作用于电流输出，不参与反馈换算。
- * 开环实测正电流对应正转速，主机取 +1；
- * 两电机对称安装，从机方向与主机相反 */
+ * 开环实测正电流对应正转速，两机同向安装，均取 +1 */
 #define ROD_SIGN_MASTER             (+1.0f)
-#define ROD_SIGN_SLAVE              (-1.0f)
+#define ROD_SIGN_SLAVE              (+1.0f)
 /* 遥控满偏对应的输出轴转速，正为伸出 */
 #define ROD_CMD_MAX                 660.0f
 #define ROD_MAX_OUT_RPM             120.0f      /* 调试值，确认方向后再放开 */
@@ -311,8 +310,9 @@ typedef struct
 /* 软限位：输出轴累计角度，按实际行程标定 */
 #define ROD_LIMIT_DEG               18000.0f
 #define ROD_LIMIT_SLOW_DEG          3000.0f
-/* 两电机角度差保护，超过即停机 */
-#define ROD_ANGLE_DIFF_MAX          8.0f
+/* 两电机角度差保护：先标定联动方向再打开，阈值按实测放宽 */
+#define ROD_ANGLE_DIFF_ENABLE       0
+#define ROD_ANGLE_DIFF_MAX          30.0f
 /* 堵转：电流大且转子转速低持续该时间则停机 */
 #define ROD_STALL_CURRENT           7000.0f
 #define ROD_STALL_RPM               200.0f

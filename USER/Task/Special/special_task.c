@@ -118,9 +118,9 @@ static int16_t rod_ctrl_cb(const dj_motor_measure_t *m, void *ctx)
         return 0;
     }
 
-    /* 反馈保持原始方向，sign 只作用于输出：
-     * 该电机正电流对应负转速，若反馈和输出同时取反会抵消，环路仍为正反馈 */
-    r->total_deg = m->total_angle;
+    /* 角度按 sign 统一到丝杆正方向，供限位与角度差使用；
+     * 转速保持原始方向供速度环，sign 只作用于输出 */
+    r->total_deg = m->total_angle * r->sign;
     r->act_rpm   = m->speed_rpm_f;
 
     if (r == &s_rod[ROD_MASTER])
@@ -300,6 +300,7 @@ void StartSpecialTask(void const *argument)
         }
 
         /* 两电机角度差：上电先记基准，偏差超限判不同步 */
+#if ROD_ANGLE_DIFF_ENABLE
         if ((s_rod[ROD_MASTER].motor != NULL) && (s_rod[ROD_SLAVE].motor != NULL)
             && (s_rod[ROD_MASTER].motor->measure.online != 0U)
             && (s_rod[ROD_SLAVE].motor->measure.online != 0U))
@@ -316,6 +317,7 @@ void StartSpecialTask(void const *argument)
                 s_fault |= 0x02U;
             }
         }
+#endif
 
         /* 堵转：电流大且转子转速低并持续 ROD_STALL_MS */
         if ((fabsf(s_logic_out) > ROD_STALL_CURRENT)
