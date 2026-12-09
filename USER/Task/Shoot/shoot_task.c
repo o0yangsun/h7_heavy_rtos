@@ -578,6 +578,7 @@ static int16_t trigger_ctrl_cb(const dj_motor_measure_t *m, void *ctx)
     s_last_ref_rpm = ref_rpm;
 
     if (((HAL_GetTick() - s_blank_t0) >= SHOOT_STALL_BLANK_MS)
+        && (fabsf(t->target_angle - ang_meas) > TRIGGER_JAM_DEG)
         && (fabsf(out) > TRIGGER_STALL_CURRENT)
         && (fabsf(rpm_meas) < TRIGGER_STALL_RPM))
     {

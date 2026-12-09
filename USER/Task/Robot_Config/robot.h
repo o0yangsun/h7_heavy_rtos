@@ -394,10 +394,13 @@ typedef struct
 #define SHOOT_TEMP_RECOVER_C        65
 #define SHOOT_TEMP_DERATE_MIN       0.3f
 
-/* 拨盘堵转：电流大且转子转速低，持续 STALL_MS 判定 */
-#define TRIGGER_STALL_CURRENT       12000.0f
-#define TRIGGER_STALL_RPM           100.0f
-#define TRIGGER_STALL_MS            300U
+/* 拨盘堵转：目标角度追不上、转速接近零、电流高于待机，三点同时满足才判定。
+ * 带弹起转会先顶满电流再起转速，转速阈值必须低于起转段实测值（约 58 rpm），
+ * 时间窗也要覆盖起转加速段，避免正常击发被误判 */
+#define TRIGGER_STALL_CURRENT       700.0f
+#define TRIGGER_STALL_RPM           30.0f
+#define TRIGGER_STALL_MS            1000U
+#define TRIGGER_JAM_DEG             1200.0f
 
 /* 摩擦轮堵转 */
 #define FRIC_STALL_CURRENT          12000.0f
