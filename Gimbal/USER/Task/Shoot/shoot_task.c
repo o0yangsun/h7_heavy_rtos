@@ -495,7 +495,7 @@ static void trigger_init(void)
     mcfg.id      = TRIGGER_ID;
     mcfg.control       = trigger_ctrl_cb;
     mcfg.ctx           = &s_trigger;
-    mcfg.overspeed_rpm = 0.0f;      /* 拨弹盘暂不纳入超速门限 */
+    mcfg.overspeed_rpm = TRIGGER_OVERSPEED_RPM;
 
     s_trigger.motor = dj_motor_register(&mcfg);
 

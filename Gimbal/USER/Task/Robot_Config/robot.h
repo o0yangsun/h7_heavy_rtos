@@ -54,8 +54,9 @@
 #define CHS_WHEEL_ID_RR             3U
 #define CHS_WHEEL_ID_RL             4U
 
-/* 单轮电机转速上限，正解与限幅都用它 */
-#define CHS_MAX_WHEEL_RPM           9000.0f
+/* 单轮目标转速上限，逆解后四轮等比缩放，正解与限幅都用它。
+ * M3508 空载 9400，取 7000 保留速度环调节余量；再高则满杆时 PID 长期饱和。 */
+#define CHS_MAX_WHEEL_RPM           7000.0f
 
 /* 单轮配置：电机 ID、安装方向、运动学系数
  * sign   安装方向修正，同时作用于速度反馈和电流输出
@@ -339,13 +340,14 @@ typedef struct
 #define ROD_TEST_CURRENT            1500.0f
 
 /* ---------------------------- 全局超速保护门限 ---------------------------- */
-/* 取各电机额定转速的 1.2~1.5 倍，由 dj_motor 在写帧前统一检查 */
-#define WHEEL_OVERSPEED_RPM         11000.0f    /* 麦轮 M3508：指令上限 9000 */
-#define YAW_OVERSPEED_RPM            400.0f     /* GM6020：额定约 320 rpm */
-#define PITCH_OVERSPEED_RPM         2000.0f     /* M3508 开环，实际远低于此 */
-#define FRIC_OVERSPEED_RPM         11000.0f     /* 摩擦轮：指令上限 450×19≈8550 */
-#define TRIGGER_OVERSPEED_RPM       3000.0f     /* 拨弹：连发 2000，当前未启用 */
-#define ROD_OVERSPEED_RPM           5600.0f     /* M2006：4320 × 1.3 */
+/* 由 dj_motor 在写帧前统一检查，0 = 关闭该路。
+ * 取值须高于指令上限、低于手册空载转速；两者过近时没有可用窗口，直接关闭。 */
+#define WHEEL_OVERSPEED_RPM            0.0f     /* 关闭：指令 9000 已达空载 9400 的 96% */
+#define YAW_OVERSPEED_RPM            200.0f     /* GM6020 空载 320；小陀螺反向需 76，留 2.6 倍余量 */
+#define PITCH_OVERSPEED_RPM         1500.0f     /* M3508 空载 9400，实测约 240 */
+#define FRIC_OVERSPEED_RPM             0.0f     /* 关闭：指令 8640 已达空载 9400 的 92% */
+#define TRIGGER_OVERSPEED_RPM       9085.0f     /* 拨弹 M3508 额定转速（手册 9085） */
+#define ROD_OVERSPEED_RPM           8640.0f     /* M2006 空载 18000（500×36），指令 4320 */
 
 /* -------------------------------- 发射参数 -------------------------------- */
 #define SHOOT_PERIOD_MS             100U
@@ -443,7 +445,9 @@ typedef struct
 #define SHOOT_FAULT_RECOVER_MS      2000U
 /* 拨盘到位判据，用于发射许可 */
 #define TRIGGER_READY_DEG           5.0f
-#define TRIGGER_POS_TOL_DEG         30.0f
+/* 堵转判据的位置门限。角度环为纯 P，带弹保持时稳态误差约 87°（电机轴），
+ * 单发步长 2304°，取 300 与两者都拉开距离 */
+#define TRIGGER_POS_TOL_DEG         300.0f
 
 /* 目标与反馈角度偏差超过该值视为状态异常，重置目标止损。
  * 单发步长为 120°×19.2≈2304°，取 8000° 留出三倍余量。 */

@@ -45,6 +45,8 @@ typedef struct
     uint32_t           stall_ms;        /**< 堵转起始时刻，0 = 未在堵转 */
     uint32_t           retract_until_ms;/**< 退弹截止时刻 */
     uint32_t           fault_ms;        /**< 故障置位时刻，用于自动恢复 */
+    float              target_prev;     /**< 上一周期目标，用于识别目标变化 */
+    uint32_t           move_t0;         /**< 目标变化时刻，堵转屏蔽窗口起点 */
 } trig_drive_t;
 
 static trig_drive_t s_trig;
@@ -90,6 +92,15 @@ static int16_t trig_ctrl_cb(const dj_motor_measure_t *m, void *ctx)
         t->target_angle = ang_meas;
         pid_clear(t->pid_angle);
         pid_clear(t->pid_speed);
+    }
+
+    /* 目标变化视为新动作段：重置堵转计时，并打开屏蔽窗口，
+     * 避免起步瞬间转速未建立就被计入堵转 */
+    if (t->target_angle != t->target_prev)
+    {
+        t->target_prev = t->target_angle;
+        t->stall_ms    = 0U;
+        t->move_t0     = HAL_GetTick();
     }
 
 #if ENABLE_TRIGGER_JAM_RETRY
@@ -161,9 +172,13 @@ static int16_t trig_ctrl_cb(const dj_motor_measure_t *m, void *ctx)
         out *= k;
     }
 
-    /* 堵转：角度保持模式下电流大而转速低，累计到门限即判卡弹 */
+    /* 堵转：未到位且电流大而转速低，持续 TRIGGER_STALL_MS 判卡弹。
+     * 到位后的保持电流同样可能超过门限，因此必须同时看位置误差，
+     * 否则静止保持会被判成堵转。 */
     if (((t->mode == (uint8_t)TRIGGER_MODE_STOP) ||
          (t->mode == (uint8_t)TRIGGER_MODE_SINGLE)) &&
+        ((uint32_t)(HAL_GetTick() - t->move_t0) >= SHOOT_STALL_BLANK_MS) &&
+        (fabsf(t->target_angle - ang_meas) > TRIGGER_POS_TOL_DEG) &&
         (fabsf(m->real_current) > (float)TRIGGER_STALL_CURRENT) &&
         (fabsf(rpm_meas) < (float)TRIGGER_STALL_RPM))
     {
@@ -188,6 +203,19 @@ static int16_t trig_ctrl_cb(const dj_motor_measure_t *m, void *ctx)
     else
     {
         t->stall_ms = 0U;
+    }
+
+    /* 堵转判定成立即断流。只置故障位不切断输出会让电机在卡死状态下
+     * 持续满力顶着，电流把温度推高，机械也一直受载。
+     * 反转模式不在此列：退弹需要靠它带出被卡住的弹丸。 */
+    if (((t->fault & BD_TRIG_F_TRIGGER_STALL) != 0U) &&
+        ((t->mode == (uint8_t)TRIGGER_MODE_STOP) ||
+         (t->mode == (uint8_t)TRIGGER_MODE_SINGLE)))
+    {
+        pid_clear(t->pid_angle);
+        pid_clear(t->pid_speed);
+        t->out = 0;
+        return 0;
     }
 
     t->out = (int16_t)(out * TRIGGER_FORWARD_SIGN);
@@ -258,9 +286,7 @@ void trigger_drive_init(void)
     mcfg.id      = TRIGGER_ID;
     mcfg.control       = trig_ctrl_cb;
     mcfg.ctx           = &s_trig;
-    /* 拨弹盘暂不纳入超速门限：该轴靠角度环驱动、频繁急停急起，
-     * 转速量化噪声容易误触发，等机构稳定后再单独标定 */
-    mcfg.overspeed_rpm = 0.0f;
+    mcfg.overspeed_rpm = TRIGGER_OVERSPEED_RPM;
 
     s_trig.motor = dj_motor_register(&mcfg);
 
@@ -298,6 +324,15 @@ void trigger_drive_update(void)
         ((uint32_t)(now_ms - s_trig.fault_ms) >= SHOOT_FAULT_RECOVER_MS))
     {
         s_trig.fault &= (uint8_t)~BD_TRIG_F_TRIGGER_STALL;
+
+        /* 放弃被卡住的那一发：以当前角度为新目标，
+         * 否则恢复后会继续顶着同一个够不到的目标反复堵转 */
+        if ((s_trig.motor != NULL) && (s_trig.synced != 0U))
+        {
+            s_trig.target_angle = s_trig.motor->measure.total_angle * TRIGGER_FORWARD_SIGN;
+            pid_clear(s_trig.pid_angle);
+            pid_clear(s_trig.pid_speed);
+        }
     }
 
     if (bd_link_get_cmd(&c) == 0U)
