@@ -4,7 +4,7 @@
   * @brief   云台线程：yaw 角度环、pitch 速度环，1 kHz
   *
   *   流程：状态机生成目标角或目标角速度，控制量在 MotorTask 回调中计算。
-  *   注意：yaw 锁头时输出 0，靠机械摩擦保持绝对方位；中档锁定相对编码器角。
+  *   注意：yaw 锁头时下板不出力，靠机械摩擦保持方位；中档按上板 IMU 的绝对方位保持。
   *   GIM_USE_IMU_FEEDBACK=0 时角度取自编码器；ENABLE_PITCH_OPENLOOP=1 时 pitch 不使用闭环。
   ******************************************************************************
   */
@@ -210,9 +210,7 @@ void StartGimbalTask(void const *argument)
         gimbal_yaw_outer_step();
 
 #if ENABLE_GIMBAL_BY_SW1
-        /* sw1 上/下为锁头：yaw 输出 0，靠机械摩擦保持绝对方位。
-         * 中档取消锁头：锁定当前编码器角，云台随底盘转动。
-         * 由锁头切回中档时以当前角为新目标，避免回跳。 */
+        /* 由锁头切回中档时以当前角为新目标，避免回跳 */
         {
             uint8_t lock = (cmd_get_gimbal_request() != 0U) ? 1U : 0U;
 
@@ -498,8 +496,8 @@ static void gimbal_yaw_outer_step(void)
 
     raw_deg = att.yaw_total * GIM_RAD2DEG;
 
-    /* EKF 复位会把 yaw_total 打回 ±π 附近，单帧跳变超过门限即重取基准，
-     * 否则这个跳变会被角度环当成巨大误差，云台会猛甩一下 */
+    /* EKF 复位会把 yaw_total 打回 ±π 附近。单帧跳变超过门限即重取基准，
+     * 否则该跳变会被角度环当作误差，产生一次大幅纠偏 */
     if ((s_yaw_last_valid != 0U) &&
         (fabsf(raw_deg - s_yaw_last_raw_deg) > YAW_CENTER_JUMP_DEG))
     {
@@ -541,9 +539,8 @@ static void gimbal_yaw_outer_step(void)
         return;
     }
 
-    /* 方位误差必须按实际转向取符号，见 GIM_YAW_HEADING_SIGN 的说明。
-     * 用 ax->sign（即 GIM_YAW_SIGN）会与下板速度环共用同一符号，
-     * 反向时外环正确、内环却失稳，因此这里用独立常量。 */
+    /* 方位误差按实际转向取符号，原因见 GIM_YAW_HEADING_SIGN。
+     * 不能复用 ax->sign：该符号同时作用于下板速度环，反向时内环会失稳。 */
     ang = (raw_deg - ax->center_ins_deg) * ax->sign * GIM_YAW_HEADING_SIGN;
 
     s_fdb.yaw_deg          = ang;
@@ -571,8 +568,7 @@ static void gimbal_yaw_outer_step(void)
     }
 
     /* 刚松杆：以当前角度为新目标再锁住。
-     * 若不改目标，角度环会把手动转出去的角度拉回上电零点，
-     * 拨杆控制就没有意义了。 */
+     * 若不改目标，角度环会把手动转出的角度拉回上电零点。 */
     if (s_yaw_manual_was != 0U)
     {
         s_yaw_manual_was = 0U;
@@ -582,9 +578,7 @@ static void gimbal_yaw_outer_step(void)
 #endif
 
     /* 锁头档（sw1 上/下）：下板 yaw 不给参考，由速度环松开、靠机械摩擦保持方位。
-     * 这与原单板 axis_control() 里 s_yaw_lock 的处理等价：
-     * 单板时锁头在控制回调内 return 0，拆板后必须改在这里掐掉参考值，
-     * 否则下板仍会按角度环出力，和"锁头不出力"的设计相反。 */
+     * 单板实现里这一步在控制回调内完成，拆板后必须改在这里掐掉参考值。 */
     if (s_yaw_lock != 0U)
     {
         pid_clear(ax->pid_angle);
@@ -927,7 +921,7 @@ static bool axis_active(uint8_t axis)
 #if ENABLE_GIMBAL_BY_SW1
     if (axis == AXIS_YAW)
     {
-        return true;    /* yaw 一直使能，锁头时由控制回调输出 0 */
+        return true;    /* yaw 一直使能，锁头由外环掐掉参考值 */
     }
 #endif
 

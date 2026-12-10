@@ -198,7 +198,7 @@ static int16_t trig_ctrl_cb(const dj_motor_measure_t *m, void *ctx)
 /**
  * @brief 切换拨弹模式，并在进入角度保持模式时重新对齐目标
  * @note  反转/连发走速度环且清空了角度环。若退出时仍沿用进入前的
- *        target_angle，角度环会把盘硬拉回原来的位置，表现为"转回来"。
+ *        target_angle，角度环会把盘拉回原位。
  *        因此从速度模式切回角度模式的瞬间，以当前角度作为新目标。
  */
 static void trig_set_mode(uint8_t mode)

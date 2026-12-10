@@ -1,11 +1,7 @@
 /**
   ******************************************************************************
   * @file    special_task.c
-  * @brief   特殊机构线程：两个 M2006 同步驱动丝杆前后，20 ms 周期
-  *
-  *   主机速度环输出电流，从机按比例跟随，两机电流差由机械约束摊平。
-  *   命令来自对接层的 cmd_get_rod_cmd()，层外恒为 0。
-  *   注意：丝杆行程靠累计角度软限位，首次使用前需标定 ROD_LIMIT_DEG。
+  * @brief   特殊机构线程：两个 M2006 同步驱动丝杆前后，20 ms 周期；行程软限位需标定
   ******************************************************************************
   */
 
@@ -92,9 +88,8 @@ static int16_t rod_ctrl_cb(const dj_motor_measure_t *m, void *ctx)
         r->act_rpm = 0.0f;
         r->out     = 0;
 
-        /* 从机电流取自 s_logic_out，只有主机回调会刷新它。
-         * 主机一旦掉线，若不在这里清零，从机会一直沿用掉线前的电流指令
-         * 持续出力，表现为"单个电机疯转"。 */
+        /* 从机电流取自 s_logic_out，仅主机回调刷新。主机掉线时必须清零，
+         * 否则从机会沿用掉线前的电流指令持续出力。 */
         if (r == &s_rod[ROD_MASTER])
         {
             s_logic_out = 0.0f;
@@ -174,7 +169,7 @@ static void rod_pid_init(rod_motor_t *r)
 
 /**
  * @brief 注册两个丝杆电机
- * @note  须早于 MotorTask 首次发帧，ID5/ID6 占 0x1FF 槽 0/1
+ * @note  须早于 MotorTask 首次发帧，否则前若干帧控制量为 0
  */
 static void rod_motor_init(void)
 {
@@ -188,7 +183,6 @@ static void rod_motor_init(void)
     {
         s_rod[i].sign = s_signs[i];
 
-        /* 只有主机跑速度环，从机跟随电流 */
         if (i == ROD_MASTER)
         {
             rod_pid_init(&s_rod[i]);
@@ -265,7 +259,7 @@ void StartSpecialTask(void const *argument)
         }
 
         /* 任一电机离线立即收令：掉线期间反馈不可信，
-         * 速度环会把"测得 0 转速"当成堵转，持续给满电流 */
+         * 速度环会按 0 转速持续加大输出 */
         if ((s_rod[ROD_MASTER].motor == NULL) || (s_rod[ROD_SLAVE].motor == NULL)
             || (s_rod[ROD_MASTER].motor->measure.online == 0U)
             || (s_rod[ROD_SLAVE].motor->measure.online == 0U))

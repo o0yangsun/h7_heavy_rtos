@@ -531,8 +531,7 @@ static int16_t trigger_ctrl_cb(const dj_motor_measure_t *m, void *ctx)
         return 0;
     }
 
-    /* 反馈转到逻辑方向。sign 若只作用于输出，负值时环路会变成正反馈，
-     * 表现为目标越追越远、电机持续加速。 */
+    /* 反馈转到逻辑方向。sign 若只作用于输出，负值时环路构成正反馈。 */
     ang_meas = m->total_angle * TRIGGER_FORWARD_SIGN;
     rpm_meas = m->speed_rpm_f * TRIGGER_FORWARD_SIGN;
 

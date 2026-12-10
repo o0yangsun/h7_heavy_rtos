@@ -172,8 +172,7 @@ static volatile uint8_t s_friction_req = 0U;   /* 1 = 请求启动摩擦轮 */
 
 /**
  * @brief 摩擦轮启动请求：sw1 上拨启动，且 sw2 不能在上档
- * @note  sw2 上档是整车失能档，此时底盘、pitch、超电、拨弹全部停用，
- *        摩擦轮也必须一并停，否则失能后仍有两个高速旋转的轮子。
+ * @note  sw2 上档为整车失能档，摩擦轮需与其他机构一同停用。
  */
 static void cmd_friction_apply(uint8_t rc_online)
 {
@@ -188,7 +187,7 @@ static volatile uint8_t s_gimbal_req = 0U;     /* 1 = 请求云台锁头 */
 
 /**
  * @brief sw1 上/下拨为云台锁头，中档取消锁头
- * @note  锁头时 yaw 输出 0，靠机械摩擦保持绝对方位；中档锁定相对编码器角
+ * @note  锁头时下板 yaw 不出力，靠机械摩擦保持方位；中档按上板 IMU 的绝对方位保持
  */
 static void cmd_gimbal_apply(uint8_t rc_online)
 {

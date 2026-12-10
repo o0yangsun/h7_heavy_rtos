@@ -22,7 +22,7 @@
 #define FRAME_IDX_2FF           2U      /* 0x2FF：6020 ID5-7 电压 */
 
 #define FRAME_PER_BUS           3U
-#define FRAME_TOTAL             (3U * FRAME_PER_BUS)   /* 9 个槽位 */
+#define FRAME_TOTAL             (3U * FRAME_PER_BUS)
 
 /** 输出限幅 */
 #define DJ_CURRENT_LIMIT        16384   /* 3508/2006 电流 */
@@ -39,7 +39,7 @@ static uint8_t           s_motor_count = 0;
 
 /** 每个发送槽位是否有电机注册，无则不发该帧 */
 static uint8_t s_frame_enabled[FRAME_TOTAL] = {0};
-/** 每个发送槽位的 8 字节缓冲 */
+
 static uint8_t s_frame_data[FRAME_TOTAL][8] = {{0}};
 /** 槽位占用表：[槽位][帧内序号] = 电机实例，用于冲突检测 */
 static dj_motor_object_t *s_slot_owner[FRAME_TOTAL][4] = {{0}};
@@ -54,7 +54,7 @@ static volatile uint32_t s_rx_count[3] = {0};   /* 各总线收到的反馈帧�
 /* 各总线收到的任意标准帧计数和最后一个报文 ID，用于排查 ID 不符 */
 static volatile uint32_t s_rx_any[3]  = {0};
 static volatile uint32_t s_last_id[3] = {0};
-static volatile uint32_t s_busoff_count = 0;    /* bus-off 次数 */
+static volatile uint32_t s_busoff_count = 0;
 
 /* bus-off 处理：ISR 只置标志，任务中恢复，恢复后冷却 500ms */
 static volatile uint8_t s_busoff_pending[3] = {0};
@@ -106,7 +106,6 @@ static int16_t clamp_i16(int32_t v, int32_t limit)
     return (int16_t)v;
 }
 
-/** 发送一帧标准数据帧，8 字节 */
 static bool can_send_std(FDCAN_HandleTypeDef *h, uint32_t std_id, const uint8_t *data)
 {
     FDCAN_TxHeaderTypeDef tx = {0};
@@ -135,7 +134,7 @@ static void can_force_classic(FDCAN_HandleTypeDef *h)
     h->Instance->CCCR |= FDCAN_CCCR_INIT;
     while ((h->Instance->CCCR & FDCAN_CCCR_INIT) == 0U)
     {
-        /* 等 INIT 生效 */
+
     }
 
     h->Instance->CCCR |= FDCAN_CCCR_CCE;
@@ -145,11 +144,10 @@ static void can_force_classic(FDCAN_HandleTypeDef *h)
     h->Instance->CCCR &= ~FDCAN_CCCR_INIT;
     while ((h->Instance->CCCR & FDCAN_CCCR_INIT) != 0U)
     {
-        /* 等退出 INIT */
+
     }
 }
 
-/** 配置一条总线：过滤器 + 全局过滤 + 启动 + 开接收中断 */
 static void can_setup(FDCAN_HandleTypeDef *h)
 {
     can_force_classic(h);
@@ -186,17 +184,11 @@ static void can_setup(FDCAN_HandleTypeDef *h)
     h->Instance->CCCR &= ~FDCAN_CCCR_INIT;
 #endif
 
-    /* 打开接收和 bus-off 通知 */
     (void)HAL_FDCAN_ActivateNotification(h,
                                          FDCAN_IT_RX_FIFO0_NEW_MESSAGE | FDCAN_IT_BUS_OFF,
                                          0);
 }
 
-/**
- * @brief 切换内部回环模式
- * @param on true = 内部回环（帧不出引脚，自己应答自己）
- * @note  回环模式下 TX 引脚保持隐性。
- */
 void dj_motor_set_loopback(bool on)
 {
     FDCAN_HandleTypeDef *bus[3] = {&hfdcan1, &hfdcan2, &hfdcan3};
@@ -214,11 +206,10 @@ void dj_motor_set_loopback(bool on)
         }
 #endif
 
-        /* 进初始化模式并允许改配置 */
         h->Instance->CCCR |= FDCAN_CCCR_INIT;
         while ((h->Instance->CCCR & FDCAN_CCCR_INIT) == 0U)
         {
-            /* 等 INRQ 生效 */
+
         }
         h->Instance->CCCR |= FDCAN_CCCR_CCE;
 
@@ -233,16 +224,14 @@ void dj_motor_set_loopback(bool on)
             h->Instance->CCCR &= ~FDCAN_CCCR_TEST;
         }
 
-        /* 退出初始化模式 */
         h->Instance->CCCR &= ~FDCAN_CCCR_INIT;
         while ((h->Instance->CCCR & FDCAN_CCCR_INIT) != 0U)
         {
-            /* 等 INRQ 清除 */
+
         }
     }
 }
 
-/** 解析 8 字节反馈 */
 static void decode_feedback(dj_motor_object_t *motor, const uint8_t *data)
 {
     dj_motor_measure_t *ms = &motor->measure;
@@ -450,8 +439,8 @@ void dj_motor_enable(dj_motor_object_t *motor)
 {
     if (motor != NULL)
     {
-        /* 只恢复使能，不动超速锁定。
-         * chassis_task 每 1 ms 调一次本函数，若在这里清锁定，保护会被清掉。 */
+        /* 只改使能状态。上层每个控制周期都会调用本函数，
+         * 若在此清除 overspeed_lock，超速保护会被立即抵消。 */
         motor->stopped = false;
     }
 }
@@ -553,7 +542,7 @@ void dj_motor_send_all(void)
     uint8_t slot;
     uint32_t now_ms = HAL_GetTick();
 
-    /* 1. 先清零：没被任何电机占用的字节必须是 0，不能是上一轮的残留 */
+    /* 未被任何电机占用的字节必须清零，否则会残留上一轮的控制量 */
     for (slot = 0; slot < FRAME_TOTAL; slot++)
     {
         if (s_frame_enabled[slot])
@@ -562,7 +551,6 @@ void dj_motor_send_all(void)
         }
     }
 
-    /* 2. 逐个电机算控制量并填进对应槽位 */
     for (i = 0; i < s_motor_count; i++)
     {
         dj_motor_object_t *motor = &s_motor[i];
@@ -573,9 +561,8 @@ void dj_motor_send_all(void)
             out = motor->control(&motor->measure, motor->ctx);
         }
 
-        /* 超速保护：唯一一层基于实测转速的兜底。
-         * 堵转判据都是「电流大 + 转速低」，对反馈丢失后的满输出疯转完全无效，
-         * 因此这里在写帧之前统一检查，超限立即断流，持续超限则锁定该电机。 */
+        /* 超速保护：按实测转速直接断流，持续超过门限后锁定该电机。
+         * 上层堵转判据只覆盖低速大电流，覆盖不到高转速失控。 */
         if ((motor->overspeed_rpm > 0.0f) &&
             (fabsf((float)motor->measure.speed_rpm) > motor->overspeed_rpm))
         {
@@ -596,7 +583,6 @@ void dj_motor_send_all(void)
             motor->overspeed_cnt = 0U;
         }
 
-        /* 锁定后无论上层算出什么都不出力 */
         if (motor->overspeed_lock)
         {
             out = 0;
@@ -615,7 +601,6 @@ void dj_motor_send_all(void)
         s_frame_data[motor->frame_slot][2U * motor->msg_index + 1U] = (uint8_t)(out & 0xFF);
     }
 
-    /* 3. 按槽位发出去 */
     for (slot = 0; slot < FRAME_TOTAL; slot++)
     {
         uint8_t bus;
@@ -718,7 +703,7 @@ void dj_motor_rx_dispatch(uint8_t bus, uint32_t std_id, const uint8_t *data)
     motor = s_rx_map[bus - 1U][offset];
     if (motor == NULL)
     {
-        return;     /* 未注册的电机 */
+        return;
     }
 
     decode_feedback(motor, data);
@@ -776,10 +761,7 @@ uint32_t dj_motor_get_busoff_count(void)
 
 /* ------------------------------ HAL 回调实现 ------------------------------ */
 
-/**
- * @brief FDCAN RX FIFO0 新报文回调
- * @note  HAL 里是 __weak 的，这里提供强定义
- */
+/* HAL 中为 __weak，此处提供强定义 */
 void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
 {
     uint8_t bus;
@@ -831,10 +813,7 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
     }
 }
 
-/**
- * @brief 总线错误回调
- * @note  FDCAN 没有自动 bus-off 恢复，这里只置标志，由任务完成恢复。
- */
+/* FDCAN 没有自动 bus-off 恢复，此处只置标志，由任务执行恢复 */
 void HAL_FDCAN_ErrorStatusCallback(FDCAN_HandleTypeDef *hfdcan, uint32_t ErrorStatusITs)
 {
     uint8_t bus;
@@ -856,6 +835,5 @@ void HAL_FDCAN_ErrorStatusCallback(FDCAN_HandleTypeDef *hfdcan, uint32_t ErrorSt
 
     s_busoff_count++;
 
-    /* 恢复动作放到任务中执行 */
     s_busoff_pending[bus - 1U] = 1U;
 }

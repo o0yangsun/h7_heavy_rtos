@@ -118,9 +118,9 @@ typedef struct
 /* 固定中位：0 = 上电取第一帧反馈作为中位；1 = 使用下面的常量。
  * 注意本开关是两轴共用的，打开会同时影响 pitch，切换前需一并标定 pitch。 */
 #define GIM_USE_FIXED_CENTER        0
-/* 2026-12-10 实测 yaw 机械中心，云台摆正时 GM6020 读数 7506（0~8191）。
- * 当前 yaw 外环用上板 IMU 的绝对方位，本值暂不参与控制；
- * 若将来把 yaw 反馈切回编码器，直接打开 GIM_USE_FIXED_CENTER 即可。 */
+/* 云台摆正时 GM6020 编码器读数 7506（0~8191）。
+ * yaw 外环用上板 IMU 的绝对方位，本值暂不参与控制；
+ * 若把 yaw 反馈切回编码器，需同时打开 GIM_USE_FIXED_CENTER。 */
 #define GIM_YAW_CENTER_ECD          7506U
 #define GIM_PITCH_CENTER_ECD        0U
 
@@ -135,9 +135,9 @@ typedef struct
 #define GIM_YAW_SIGN                (+1.0f)
 #define GIM_PITCH_SIGN              (-1.0f)
 
-/* 上板方位误差的符号。实测：GM6020 负向转速会使上板 IMU 的 yaw 增大，
- * 若直接拿 (IMU - 基准) 作误差，角度环构成正反馈，yaw 会持续自转。
- * 必须与 GIM_YAW_SIGN 分开：后者服务下板速度环，改动会让内环失稳。 */
+/* 方位误差符号。GM6020 负向转速使上板 IMU 的 yaw 增大，
+ * 若直接用 (IMU - 基准) 作误差，角度环构成正反馈。
+ * 必须与 GIM_YAW_SIGN 分开：后者作用于下板速度环，反向后内环失稳。 */
 #define GIM_YAW_HEADING_SIGN        (-1.0f)
 
 #define GIM_PITCH_MIN_DEG           (-35.0f)
@@ -152,17 +152,14 @@ typedef struct
 /* yaw 串级参数 */
 #define YAW_ANGLE_KP                8.0f
 #define YAW_ANGLE_MAX               250.0f      /* 外环输出上限，°/s */
-/* 速度环刚度：输出量程 ±20000 对应转速误差 ±rpm。
- * KP 实测 480 会自激（out 在 ±20000 之间撞限幅，act 甩到 ±500 °/s），
- * 原因是外环在上板、内环在下板，跨板延迟吃掉相位裕度。
- * 220 是当前架构下的稳定上限，再提必须先解决延迟。 */
+/* 速度环刚度。外环在上板、内环在下板，跨板延迟限制可用增益，
+ * 继续提高会自激。要提升刚度需先缩短延迟。 */
 #define YAW_SPEED_KP                220.0f
 #define YAW_SPEED_KI                12.0f
 #define YAW_SPEED_ILIM              8000.0f
 #define YAW_MAX_VOLT                20000.0f    /* 速度环 PID 自身限幅，GM6020 满量程 ±25000 */
-/* yaw 出力上限：速度由外环 YAW_ANGLE_MAX 决定，这里只限制力矩天花板。
- * 实测 out 稳态约 3000~5000，远低于上限，抬高它对实际力矩没有帮助，
- * 所以保持原值，避免无谓发热。 */
+/* yaw 力矩天花板。速度由外环 YAW_ANGLE_MAX 决定，这里只限制最大出力；
+ * 稳态输出远低于该值，抬高它不增加可用力矩，只增加发热。 */
 #define GIM_YAW_HOLD_MAX_OUT        8000.0f
 #define GIM_YAW_MANUAL_MAX_OUT      12000.0f
 
@@ -183,8 +180,8 @@ typedef struct
 #define PITCH_WHEEL_RAW_MAX         660.0f
 #define PITCH_WHEEL_DEADBAND        60      /* 拨轮回中抖动可达数十，死区取大一些 */
 
-/* 开环调试：拨轮满偏对应的电流占空，无反馈，空载转速由负载决定。
- * 满量程 16384 对应 20 A，1800 约 2.2 A。1000 时丝杆静摩擦顶不住，已实测确认需 1800。 */
+/* 开环电流：拨轮满偏对应的电流占空，无反馈，转速由负载决定。
+ * 满量程 16384 对应 20 A，1800 约 2.2 A。 */
 #define PITCH_OPENLOOP_CURRENT      1800.0f
 
 /* 开环限速：静摩擦被突破后负载骤降，小电流也能把电机推到数千 rpm。
@@ -198,30 +195,19 @@ typedef struct
 #define PITCH_BRAKE_RPM_MIN         5.0f
 #define PITCH_BRAKE_MAX             3000.0f
 
-/* pitch 当前整定结果（M3508 直驱，无减速箱）：
- *   PITCH_OPENLOOP_CURRENT   1000  恒定电流，不随拨杆量变化
- *   PITCH_OPENLOOP_MAX_RPM   200   实测稳态转速，约 1200 °/s
- *   PITCH_OPENLOOP_DERATE    0.6   120 rpm 起线性降流，200 rpm 断流
- *   PITCH_WHEEL_DEADBAND     60    拨轮回中抖动可达数十，死区需大于它
- *   PITCH_BRAKE_KP           25    回中阻尼，手转时产生反向阻力
- *   GIM_PITCH_SIGN          -1.0   方向已上机确认
- * 开环无限速能力，突破静摩擦后会冲高，故必须保留降流段；
- * 实测转速在 170~240 rpm 间起伏，属降流环路的固有波动。
- * 若需真正稳速或定位，应改用速度/角度闭环，增益取 50~80 量级。 */
-
 /* -------------------------------- 遥控参数 -------------------------------- */
 #define CMD_PERIOD_MS               1U
 #define CMD_RC_TIMEOUT_MS           500U
 
 #define RC_MAX_VALUE                660.0f
 
-/* 右摇杆负责平移，左水平负责自转；符号需实车打杆确认 */
+/* 右摇杆负责平移，左水平负责自转；方向与实际相反时改 CMD_RC_SIGN_* */
 #define CMD_RC_CH_VX                0           /* rc.ch1：右摇杆水平，左右移动 */
 #define CMD_RC_CH_VY                1           /* rc.ch2：右摇杆竖直，前后移动 */
 #define CMD_RC_CH_VW                2           /* rc.ch3：左摇杆水平，自转 */
-#define CMD_RC_SIGN_VX              (-1.0f)     /* 右水平，方向待打杆确认 */
+#define CMD_RC_SIGN_VX              (-1.0f)     /* 右水平 */
 #define CMD_RC_SIGN_VY              (+1.0f)     /* 右竖直，前推为正 */
-#define CMD_RC_SIGN_VW              (+1.0f)     /* 左水平，方向待打杆确认 */
+#define CMD_RC_SIGN_VW              (+1.0f)     /* 左水平 */
 
 #define CMD_RC_RATIO_X              0.5f
 #define CMD_RC_RATIO_Y              0.8f
@@ -237,8 +223,8 @@ typedef struct
 /* sw2 下档：底盘降速平移，左摇杆改控丝杆（竖直）与 yaw（水平） */
 #define CMD_AUX_MAX_VX              1000.0f     /* 对接层前后限速 mm/s */
 #define CMD_AUX_MAX_VY              1000.0f     /* 对接层左右限速 mm/s */
-/* yaw 手动满偏角速度。60 °/s 折合电机端仅 10 rpm，肉眼几乎看不到转动，
- * 实测表现为"拨杆后云台不动"。取 250 °/s 与外环 YAW_ANGLE_MAX 对齐。 */
+/* yaw 手动满偏角速度，与外环 YAW_ANGLE_MAX 对齐。
+ * 取值过低时电机端转速过低，肉眼难以分辨。 */
 #define CMD_AUX_YAW_MAX_DPS         250.0f
 #define CMD_AUX_YAW_DEADBAND        40          /* yaw 手动死区 */
 #define CMD_AUX_ROD_DEADBAND        60          /* 丝杆死区 */
@@ -316,8 +302,8 @@ typedef struct
 
 /* ------------------------------ 特殊机构参数 ------------------------------ */
 #define SPECIAL_PERIOD_MS           20U
-/* CAN2 上两个 M2006 + C610：ID5/ID6 占 0x1FF 槽 0/1，反馈 0x205/0x206。
- * 与 yaw（GM6020 ID3，0x1FF 槽 2）、拨弹（M3508 ID1，0x200 槽 0）互不冲突。 */
+/* CAN2 上两个 M2006 + C610：拨码 ID4/ID3，走 0x200 帧槽 3/2，反馈 0x204/0x203。
+ * 上板 CAN2 只挂这两台，无其他节点。 */
 #define ROD_CAN_BUS                 CAN_SPECIAL
 #define ROD_ID_MASTER               4U      /* 实测拨码 ID4，反馈 0x204 */
 #define ROD_ID_SLAVE                3U      /* 第二台拨码 ID3，反馈 0x203 */
@@ -353,8 +339,7 @@ typedef struct
 #define ROD_TEST_CURRENT            1500.0f
 
 /* ---------------------------- 全局超速保护门限 ---------------------------- */
-/* 取各电机额定转速的 1.2~1.5 倍，由 dj_motor 在写帧前统一检查。
- * 这是唯一一层基于「实测转速」的保护：堵转判据拦不住反馈丢失后的满输出。 */
+/* 取各电机额定转速的 1.2~1.5 倍，由 dj_motor 在写帧前统一检查 */
 #define WHEEL_OVERSPEED_RPM         11000.0f    /* 麦轮 M3508：指令上限 9000 */
 #define YAW_OVERSPEED_RPM            400.0f     /* GM6020：额定约 320 rpm */
 #define PITCH_OVERSPEED_RPM         2000.0f     /* M3508 开环，实际远低于此 */
@@ -365,7 +350,7 @@ typedef struct
 /* -------------------------------- 发射参数 -------------------------------- */
 #define SHOOT_PERIOD_MS             100U
 
-/* 摩擦轮：CAN3 上三个 M3508，ID1~ID3，按输出轴转速闭环。
+/* 摩擦轮：CAN1 上三个 M3508，ID1~ID3，按输出轴转速闭环。
  * 反馈为转子转速，除以减速比得到输出轴转速。 */
 #define FRIC_NUM                    3U
 #define FRIC_GEAR_RATIO             (3591.0f / 187.0f)

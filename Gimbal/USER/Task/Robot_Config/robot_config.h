@@ -67,7 +67,7 @@
 
 #define GIMBAL_DEBUG_AXIS               0   /* 0：双轴，1：仅 yaw，2：仅 pitch */
 #define ENABLE_GIMBAL_BENCH             0   /* 台架正弦摆动，调云台时置 1 */
-#define ENABLE_GIMBAL_BY_SW1            1   /* 1 = sw1 上/下为锁头，中档保持相对角 */
+#define ENABLE_GIMBAL_BY_SW1            1   /* 1 = sw1 上/下为锁头，中档按上板 IMU 的绝对方位保持 */
 #define ENABLE_PITCH_BY_WHEEL           1   /* 1 = sw2 非上档时 pitch 跟随拨轮 */
 #define ENABLE_PITCH_OPENLOOP           1   /* 1 = pitch 开环电流，不使用任何反馈 */
 #define ENABLE_FRICTION_BENCH           0   /* 摩擦轮台架：上电延时后定速转动，上车必须为 0 */
