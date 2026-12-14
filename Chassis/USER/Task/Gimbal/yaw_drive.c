@@ -30,6 +30,7 @@ typedef struct
     volatile int16_t   out;
     volatile uint8_t   enabled;
     volatile int16_t   limit;       /**< 当前输出上限，锁头与对接层不同 */
+    float              rpm_lpf;     /**< 低通后的转速反馈，rpm */
 } yaw_drive_t;
 
 static yaw_drive_t s_yaw;
@@ -53,7 +54,8 @@ static int16_t yaw_ctrl_cb(const dj_motor_measure_t *m, void *ctx)
     if ((!m->online) || (y->enabled == 0U))
     {
         pid_clear(y->pid_speed);
-        y->out = 0;
+        y->out     = 0;
+        y->rpm_lpf = 0.0f;
         return 0;
     }
 
@@ -61,9 +63,11 @@ static int16_t yaw_ctrl_cb(const dj_motor_measure_t *m, void *ctx)
     rpm_meas = m->speed_rpm_f * GIM_YAW_SIGN;
     rpm_ref  = y->ref_dps / RPM_2_ANGLE_PER_SEC;
 
-    y->act_dps = rpm_meas * RPM_2_ANGLE_PER_SEC;
+    /* 编码器 1 ms 窗口的量化噪声约 ±1 rpm，KP 放大后成为高频嗡声 */
+    y->rpm_lpf += YAW_SPEED_LPF_ALPHA * (rpm_meas - y->rpm_lpf);
+    y->act_dps  = y->rpm_lpf * RPM_2_ANGLE_PER_SEC;
 
-    out = pid_calculate(y->pid_speed, rpm_meas, rpm_ref);
+    out = pid_calculate(y->pid_speed, y->rpm_lpf, rpm_ref);
 
     /* 锁头与对接层出力上限不同：锁头用小力矩避免抖动，手动需要更大力量 */
     if (out > (float)y->limit)

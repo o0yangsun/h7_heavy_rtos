@@ -154,9 +154,12 @@ typedef struct
 #define YAW_ANGLE_KP                8.0f
 #define YAW_ANGLE_MAX               250.0f      /* 外环输出上限，°/s */
 /* 速度环刚度。外环在上板、内环在下板，跨板延迟限制可用增益，
- * 继续提高会自激。要提升刚度需先缩短延迟。 */
-#define YAW_SPEED_KP                220.0f
+ * 继续提高会自激。要提升刚度需先缩短延迟。
+ * 手动满偏减半后，KP 翻倍使静止起步 P = KP × ref_rpm 保持不变。 */
+#define YAW_SPEED_KP                440.0f
 #define YAW_SPEED_KI                12.0f
+/* 速度反馈低通系数（1 kHz 下 τ≈1/α 毫秒），抑制编码器量化噪声被 KP 放大 */
+#define YAW_SPEED_LPF_ALPHA         0.15f
 #define YAW_SPEED_ILIM              8000.0f
 #define YAW_MAX_VOLT                20000.0f    /* 速度环 PID 自身限幅，GM6020 满量程 ±25000 */
 /* yaw 力矩天花板。速度由外环 YAW_ANGLE_MAX 决定，这里只限制最大出力；
@@ -224,9 +227,9 @@ typedef struct
 /* sw2 下档：底盘降速平移，左摇杆改控丝杆（竖直）与 yaw（水平） */
 #define CMD_AUX_MAX_VX              1000.0f     /* 对接层前后限速 mm/s */
 #define CMD_AUX_MAX_VY              1000.0f     /* 对接层左右限速 mm/s */
-/* yaw 手动满偏角速度，与外环 YAW_ANGLE_MAX 对齐。
+/* yaw 手动满偏角速度，取外环 YAW_ANGLE_MAX 的一半，便于低速精细对接。
  * 取值过低时电机端转速过低，肉眼难以分辨。 */
-#define CMD_AUX_YAW_MAX_DPS         250.0f
+#define CMD_AUX_YAW_MAX_DPS         125.0f
 #define CMD_AUX_YAW_DEADBAND        40          /* yaw 手动死区 */
 #define CMD_AUX_ROD_DEADBAND        60          /* 丝杆死区 */
 
