@@ -182,8 +182,8 @@ typedef struct
 #define PITCH_WHEEL_DEADBAND        60      /* 拨轮回中抖动可达数十，死区取大一些 */
 
 /* 开环电流：拨轮满偏对应的电流占空，无反馈，转速由负载决定。
- * 满量程 16384 对应 20 A，1800 约 2.2 A。 */
-#define PITCH_OPENLOOP_CURRENT      1800.0f
+ * 满量程 16384 对应 20 A，4000 约 4.9 A。 */
+#define PITCH_OPENLOOP_CURRENT      4000.0f
 
 /* 开环限速：静摩擦被突破后负载骤降，小电流也能把电机推到数千 rpm。
  * 达到阈值的 DERATE 比例后开始线性降流，到阈值时降到 0。 */
@@ -322,8 +322,6 @@ typedef struct
 #define ROD_SPEED_KI                0.0f
 #define ROD_SPEED_ILIM              6000.0f
 #define ROD_CURRENT_MAX             10000.0f
-/* 从机电流跟随比例，略低于 1 避免从机顶死机械 */
-#define ROD_SLAVE_RATIO             0.95f
 /* 软限位：输出轴累计角度，按实际行程标定 */
 #define ROD_LIMIT_DEG               18000.0f
 #define ROD_LIMIT_SLOW_DEG          3000.0f
@@ -413,6 +411,10 @@ typedef struct
 #define TRIGGER_AUTO_RPM            2000.0f
 /* 反转取连发的一半，退弹更平缓，避免弹链被拉散 */
 #define TRIGGER_REVERSE_RPM         1000.0f
+/* 退弹静摩擦大，静止时速度误差只有 TRIGGER_REVERSE_RPM，P 项约 5×1000。
+ * 下限需高于该值才有效，7000 约 8.5 A，只在接近静止时生效 */
+#define TRIGGER_REVERSE_MIN_OUT     7000.0f
+#define TRIGGER_REVERSE_MIN_RPM     20.0f
 
 /* -------------------------------- 发射保护 -------------------------------- */
 /* 温度降额：超过 DERATE 线性压到 DERATE_MIN，达到 CUTOFF 停机，回落到 RECOVER 以下恢复 */

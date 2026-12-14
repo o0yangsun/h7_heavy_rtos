@@ -66,12 +66,13 @@ static float rod_ramp(float cur, float target, float step)
 
 /**
  * @brief 丝杆电机控制回调，在 MotorTask 的 1kHz 上下文里跑
- * @note  主机跑速度环，从机跟随主机电流；sign 把两机统一到丝杆正方向
+ * @note  两机各自闭环到同一目标转速；sign 把两机统一到丝杆正方向
  */
 static int16_t rod_ctrl_cb(const dj_motor_measure_t *m, void *ctx)
 {
     rod_motor_t *r = (rod_motor_t *)ctx;
     float        out;
+    float        ref;
 
     if ((r == NULL) || (m == NULL))
     {
@@ -133,17 +134,13 @@ static int16_t rod_ctrl_cb(const dj_motor_measure_t *m, void *ctx)
     r->total_deg = m->total_angle * r->sign;
     r->act_rpm   = m->speed_rpm_f;
 
+    /* 两机刚性同轴，各自对自己的转速闭环，负载差异由各自的 PID 消化 */
+    ref = s_target_out_rpm * ROD_GEAR_RATIO;
+    out = (r->pid_speed != NULL) ? pid_calculate(r->pid_speed, r->act_rpm, ref) : 0.0f;
+
     if (r == &s_rod[ROD_MASTER])
     {
-        float ref = s_target_out_rpm * ROD_GEAR_RATIO;
-
-        out = (r->pid_speed != NULL) ? pid_calculate(r->pid_speed, r->act_rpm, ref) : 0.0f;
         s_logic_out = out;
-    }
-    else
-    {
-        /* 从机不单独闭环，跟随主机电流；比例略低避免顶死机械 */
-        out = s_logic_out * ROD_SLAVE_RATIO;
     }
 
     out = float_constrain(out, -ROD_CURRENT_MAX, ROD_CURRENT_MAX);
@@ -183,10 +180,7 @@ static void rod_motor_init(void)
     {
         s_rod[i].sign = s_signs[i];
 
-        if (i == ROD_MASTER)
-        {
-            rod_pid_init(&s_rod[i]);
-        }
+        rod_pid_init(&s_rod[i]);
 
         memset(&mcfg, 0, sizeof(mcfg));
         mcfg.type    = DJ_MOTOR_M2006;

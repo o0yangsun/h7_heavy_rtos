@@ -121,8 +121,22 @@ static int16_t trig_ctrl_cb(const dj_motor_measure_t *m, void *ctx)
             break;
 
         case (uint8_t)TRIGGER_MODE_REVERSE:
-            ref_rpm = -TRIGGER_AUTO_RPM;
-            pid_clear(t->pid_angle);
+            /* 旧写法：连续反转，已停用
+             * ref_rpm = -(float)TRIGGER_REVERSE_RPM;
+             * pid_clear(t->pid_angle);
+             * break;
+             */
+            ref_rpm = pid_calculate(t->pid_angle, ang_meas, t->target_angle);
+
+            /* 退弹限速取连发的一半，单步退到位即停 */
+            if (ref_rpm > (float)TRIGGER_REVERSE_RPM)
+            {
+                ref_rpm = (float)TRIGGER_REVERSE_RPM;
+            }
+            else if (ref_rpm < -(float)TRIGGER_REVERSE_RPM)
+            {
+                ref_rpm = -(float)TRIGGER_REVERSE_RPM;
+            }
             break;
 
         default:
@@ -131,6 +145,17 @@ static int16_t trig_ctrl_cb(const dj_motor_measure_t *m, void *ctx)
     }
 
     out = pid_calculate(t->pid_speed, rpm_meas, ref_rpm);
+
+    /* 退弹限速后速度误差小，速度环出力不足，静止段补一个电流下限。
+     * 只在接近静止时生效，转起来后交回速度环，避免超速 */
+    if ((t->mode == (uint8_t)TRIGGER_MODE_REVERSE) &&
+        (rpm_meas > -(float)TRIGGER_REVERSE_MIN_RPM))
+    {
+        if ((out < 0.0f) && (out > -(float)TRIGGER_REVERSE_MIN_OUT))
+        {
+            out = -(float)TRIGGER_REVERSE_MIN_OUT;
+        }
+    }
 
     /* 温度保护：到切断温度直接断流，降到恢复温度才解除 */
     t->temp = (int8_t)m->temperature;
@@ -250,6 +275,18 @@ static void trig_set_mode(uint8_t mode)
     if ((prev_hold == 0U) && (now_hold != 0U) && (s_trig.motor != NULL))
     {
         s_trig.target_angle = s_trig.motor->measure.total_angle * TRIGGER_FORWARD_SIGN;
+
+        pid_clear(s_trig.pid_angle);
+        pid_clear(s_trig.pid_speed);
+    }
+
+    /* 反转改为与单发相同的按步定位：每次进入反转退一步，不连续转 */
+    if ((mode == (uint8_t)TRIGGER_MODE_REVERSE) &&
+        (prev != (uint8_t)TRIGGER_MODE_REVERSE) &&
+        (s_trig.motor != NULL) && (s_trig.synced != 0U))
+    {
+        s_trig.target_angle = s_trig.motor->measure.total_angle * TRIGGER_FORWARD_SIGN
+                              - TRIG_STEP_DEG;
 
         pid_clear(s_trig.pid_angle);
         pid_clear(s_trig.pid_speed);
