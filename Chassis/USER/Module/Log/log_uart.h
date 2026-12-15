@@ -4,7 +4,7 @@
   * @brief   printf 重定向到 UART7（PE8，仅发送，115200）
   *
   * syscalls.c 的 _write() 调用 __io_putchar()，本模块提供其实现。
-  * HAL_UART_Transmit 为阻塞发送，只应在低频路径调用。
+  * log_printf 通过 DMA 队列异步发送，不阻塞调用任务；__io_putchar 只用于启动阶段。
   ******************************************************************************
   */
 
@@ -15,6 +15,8 @@
 extern "C" {
 #endif
 
+#include <stdint.h>
+
 #define LOG_BUF_SIZE            160U    /**< 单行格式化缓冲 */
 
 /**
@@ -24,11 +26,12 @@ extern "C" {
 void log_uart_init(void);
 
 /**
- * @brief 多任务安全的格式化输出（内部带互斥锁）
- * @note  多任务共用 newlib 时直接 printf 会串行，任务中统一用本接口。
- *        同样是阻塞实现，只放在低频路径。
+ * @brief 多任务安全的格式化输出（DMA 队列异步发送，队列满时丢行）
  */
 void log_printf(const char *fmt, ...);
+
+/** 返回因发送队列满而丢弃的日志行数 */
+uint32_t log_uart_dropped_count(void);
 
 #ifdef __cplusplus
 }

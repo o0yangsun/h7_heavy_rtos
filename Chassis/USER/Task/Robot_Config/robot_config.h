@@ -47,17 +47,17 @@
 /******************************************
  * 2. 诊断打印
  *****************************************/
-#define ENABLE_DIAG_CMD                 1
-#define ENABLE_DIAG_CHASSIS             1
-#define ENABLE_DIAG_GIMBAL              1
-#define ENABLE_DIAG_INS                 1
-#define ENABLE_DIAG_MOTOR               1
-#define ENABLE_DIAG_POWER               1
-#define ENABLE_DIAG_REFEREE             1
-#define ENABLE_DIAG_SPECIAL             1
-#define ENABLE_DIAG_TRANSMISSION        1
-#define ENABLE_DIAG_USART               1
-#define ENABLE_DIAG_BOARD_LINK          1   /* 板间链路每秒一帧 [LNK] 统计 */
+#define ENABLE_DIAG_CMD                 0
+#define ENABLE_DIAG_CHASSIS             0
+#define ENABLE_DIAG_GIMBAL              0
+#define ENABLE_DIAG_INS                 0
+#define ENABLE_DIAG_MOTOR               0
+#define ENABLE_DIAG_POWER               0
+#define ENABLE_DIAG_REFEREE             0
+#define ENABLE_DIAG_SPECIAL             0
+#define ENABLE_DIAG_TRANSMISSION        0
+#define ENABLE_DIAG_USART               0
+#define ENABLE_DIAG_BOARD_LINK          0
 
 /******************************************
  * 3. 台架与调试

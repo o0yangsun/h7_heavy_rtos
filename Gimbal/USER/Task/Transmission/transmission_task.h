@@ -34,6 +34,13 @@ typedef struct
     uint32_t tx_frames;
     uint32_t tx_0x23;
     uint32_t tx_0x24;
+    uint32_t tx_0x23_missed;
+    uint32_t tx_0x24_missed;
+    uint32_t tx_0x23_fail;
+    uint32_t tx_0x24_fail;
+    uint32_t loop_dt_max_ms;
+    uint32_t loop_overrun_cnt;
+    uint32_t log_dropped;
     uint32_t tx_busy;
     uint32_t tx_error;
     uint32_t last_rx_ms;
