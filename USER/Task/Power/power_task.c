@@ -119,8 +119,6 @@ float power_get_scale(void)
 
 void StartPowerTask(void const *argument)
 {
-    uint32_t last_print = 0U;
-
     (void)argument;
 
     memset((void *)&g_power_diag, 0, sizeof(g_power_diag));
@@ -222,24 +220,6 @@ void StartPowerTask(void const *argument)
         g_power_diag.cap_energy    = g_supercap_fdb.energy_pct;
         g_power_diag.bat_power_w   = supercap_get_bat_power();
         g_power_diag.total_power_w = supercap_get_total_power();
-#endif
-
-#if ENABLE_DIAG_POWER
-        if ((now - last_print) >= 1000U)
-        {
-            last_print = now;
-            /* err 增长说明两路数据源都没有有效采样 */
-            log_printf("[PWR] bat=%.1fW tot=%.1fW est=%.1fW scale=%.2f "
-                       "energy=%u%% peak=%.1fW src=%u err=%lu\r\n",
-                       (double)supercap_get_bat_power(),
-                       (double)supercap_get_total_power(),
-                       (double)g_power_diag.power_est,
-                       (double)s_scale,
-                       (unsigned)g_supercap_fdb.energy_pct,
-                       (double)s_power_peak,
-                       (unsigned)g_power_diag.src,
-                       g_power_diag.i2c_err);
-        }
 #endif
 
         task_stat_end(&s_stat, HAL_GetTick());

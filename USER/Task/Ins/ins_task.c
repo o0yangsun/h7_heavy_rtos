@@ -154,7 +154,6 @@ static void ins_imu_init(void)
 
 void StartInsTask(void const *argument)
 {
-    uint32_t last_print = 0U;
     uint32_t last_heat = 0U;
     float    imu_temp = 0.0f;
 
@@ -251,17 +250,6 @@ void StartInsTask(void const *argument)
 
         g_ins_diag.loop_cnt = s_stat.loop_cnt;
         g_ins_diag.dt_ms    = s_stat.dt_ms;
-
-#if ENABLE_DIAG_INS
-        if ((now - last_print) >= 1000U)
-        {
-            last_print = now;
-            log_printf("[INS] %luloop/s yaw=%.2f roll=%.2f pitch=%.2f ok=%u/%u\r\n",
-                       s_stat.loop_cnt, (double)g_ins.yaw, (double)g_ins.roll,
-                       (double)g_ins.pitch, (unsigned)g_ins_diag.imu_ok,
-                       (unsigned)g_ins.valid);
-        }
-#endif
 
 #if ENABLE_IMU
         if ((now - last_heat) >= IMU_HEAT_PERIOD_MS)

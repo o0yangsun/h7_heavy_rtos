@@ -154,7 +154,6 @@ void gimbal_get_fdb(gimbal_fdb_t *out)
 void StartGimbalTask(void const *argument)
 {
     gimbal_mode_e last_mode = GIMBAL_MODE_RELAX;
-    uint32_t      last_print = 0;
     uint32_t      sweep_t0 = 0;
     uint32_t      home_t0 = 0;
     uint8_t       i;
@@ -383,19 +382,6 @@ void StartGimbalTask(void const *argument)
                              && s_axis[AXIS_YAW].motor->measure.online;
         s_fdb.online[1]    = (s_axis[AXIS_PITCH].motor != NULL)
                              && s_axis[AXIS_PITCH].motor->measure.online;
-
-#if ENABLE_DIAG_GIMBAL
-        if ((uint32_t)(now - last_print) >= 500U)
-        {
-            last_print = now;
-            log_printf("[GIM] md=%d home=%d y=%.1f/%.1f p=%.1f/%.1f v=%d/%d on=%d%d\r\n",
-                       (int)s_mode, (int)s_homed,
-                       s_fdb.yaw_deg, s_fdb.yaw_target,
-                       s_fdb.pitch_deg, s_fdb.pitch_target,
-                       s_fdb.yaw_out, s_fdb.pitch_out,
-                       (int)s_fdb.online[0], (int)s_fdb.online[1]);
-        }
-#endif
 
         osDelay(1);
     }

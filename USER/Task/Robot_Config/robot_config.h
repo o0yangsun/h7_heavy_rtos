@@ -31,18 +31,18 @@
 #define ENABLE_WIRELESS                 0   /* USART10 接收无线帧，USB 链路下关闭 */
 
 /******************************************
- * 2. 诊断打印
+ * 2. 诊断打印（周期打印已移除，保留宏兼容）
  *****************************************/
-#define ENABLE_DIAG_CMD                 1
-#define ENABLE_DIAG_CHASSIS             1
-#define ENABLE_DIAG_GIMBAL              1
-#define ENABLE_DIAG_INS                 1
-#define ENABLE_DIAG_MOTOR               1
-#define ENABLE_DIAG_POWER               1
-#define ENABLE_DIAG_REFEREE             1
-#define ENABLE_DIAG_SPECIAL             1
-#define ENABLE_DIAG_TRANSMISSION        1
-#define ENABLE_DIAG_USART               1
+#define ENABLE_DIAG_CMD                 0
+#define ENABLE_DIAG_CHASSIS             0
+#define ENABLE_DIAG_GIMBAL              0
+#define ENABLE_DIAG_INS                 0
+#define ENABLE_DIAG_MOTOR               0
+#define ENABLE_DIAG_POWER               0
+#define ENABLE_DIAG_REFEREE             0
+#define ENABLE_DIAG_SPECIAL             0
+#define ENABLE_DIAG_TRANSMISSION        0
+#define ENABLE_DIAG_USART               0
 
 /******************************************
  * 3. 台架与调试

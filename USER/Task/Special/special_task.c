@@ -211,7 +211,6 @@ void special_get_diag(special_diag_t *out)
 
 void StartSpecialTask(void const *argument)
 {
-    uint32_t last_print = 0U;
     uint8_t  i;
 
     (void)argument;
@@ -379,18 +378,6 @@ void StartSpecialTask(void const *argument)
                 g_special_diag.online_mask |= (uint8_t)(1U << i);
             }
         }
-
-#if ENABLE_DIAG_SPECIAL
-        if ((now - last_print) >= 1000U)
-        {
-            last_print = now;
-            log_printf("[ROD] st=%u tgt=%.0f act=%.0f deg=%.0f out=%d/%d on=%u flt=%u\r\n",
-                       (unsigned)state, (double)s_target_out_rpm,
-                       (double)g_special_diag.act_rpm, (double)rod_deg,
-                       (int)g_special_diag.out_master, (int)g_special_diag.out_slave,
-                       (unsigned)g_special_diag.online_mask, (unsigned)s_fault);
-        }
-#endif
 
         task_stat_end(&s_stat, HAL_GetTick());
         osDelay(SPECIAL_PERIOD_MS);

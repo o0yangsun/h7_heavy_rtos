@@ -353,7 +353,6 @@ void cmd_get_chassis(cmd_chassis_t *out)
 
 void StartCmdTask(void const *argument)
 {
-    uint32_t last_print = 0U;
     uint8_t  last_online = 0U;
 
     (void)argument;
@@ -436,19 +435,6 @@ void StartCmdTask(void const *argument)
         /* 诊断 */
         g_cmd_diag.loop_cnt = s_stat.loop_cnt;
         g_cmd_diag.mode     = s_mode;
-
-#if ENABLE_DIAG_CMD
-        if ((now - last_print) >= 1000U)
-        {
-            last_print = now;
-            log_printf("[CMD] md=%d on=%u vx=%.0f vy=%.0f vw=%.2f sw=%u/%u rc=%lu\r\n",
-                       (int)s_mode, (unsigned)rc_online,
-                       (double)g_cmd_chassis.vx, (double)g_cmd_chassis.vy,
-                       (double)g_cmd_chassis.vw,
-                       (unsigned)g_cmd_diag.sw1, (unsigned)g_cmd_diag.sw2,
-                       g_cmd_diag.rc_frames);
-        }
-#endif
 
         (void)s_key; (void)s_mx; (void)s_my; (void)s_mz;
 

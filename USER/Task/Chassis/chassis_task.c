@@ -134,7 +134,6 @@ void chassis_get_fdb(chassis_fdb_t *out)
 
 void StartChassisTask(void const *argument)
 {
-    uint32_t last_print = 0;
     uint8_t  i;
 #if ENABLE_CHASSIS_BENCH
     uint32_t bench_t0 = 0;
@@ -328,21 +327,6 @@ void StartChassisTask(void const *argument)
         }
 
         chassis_update_fdb();
-
-#if ENABLE_DIAG_CHASSIS
-        if ((uint32_t)(now - last_print) >= 500U)
-        {
-            last_print = now;
-            log_printf("[CHS] st=%u md=%d on=%uX vx=%d vy=%d vw=%.2f "
-                       "ref=%d/%d/%d/%d act=%d/%d/%d/%d\r\n",
-                       bench_stage, (int)s_mode, s_fdb.online_mask,
-                       (int)s_fdb.vx_cmd, (int)s_fdb.vy_cmd, s_fdb.vw_cmd,
-                       (int)s_wheel[0].ref_rpm, (int)s_wheel[1].ref_rpm,
-                       (int)s_wheel[2].ref_rpm, (int)s_wheel[3].ref_rpm,
-                       (int)s_wheel[0].act_rpm, (int)s_wheel[1].act_rpm,
-                       (int)s_wheel[2].act_rpm, (int)s_wheel[3].act_rpm);
-        }
-#endif
 
         osDelay(1);
     }

@@ -1,50 +1,73 @@
 /**
   ******************************************************************************
   * @file    log_uart.c
-  * @brief   printf 重定向到 UART7，详见 log_uart.h
+  * @brief   UART7 DMA 异步诊断日志
   ******************************************************************************
   */
 
 #include "log_uart.h"
 #include "usart.h"
 #include "FreeRTOS.h"
-#include "semphr.h"
+#include "task.h"
 #include <stdint.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <string.h>
 
-/** 初始化标志：未初始化前丢弃字符 */
-static volatile uint8_t s_log_ready = 0;
+#define LOG_QUEUE_DEPTH  12U
 
-/** 多任务打印互斥锁，NULL 时不做互斥 */
-static SemaphoreHandle_t s_log_mutex = NULL;
+typedef struct
+{
+    uint8_t data[LOG_BUF_SIZE];
+    uint16_t len;
+} log_slot_t;
+
+static log_slot_t s_queue[LOG_QUEUE_DEPTH];
+static volatile uint8_t s_head;
+static volatile uint8_t s_tail;
+static volatile uint8_t s_count;
+static volatile uint8_t s_active;
+static volatile uint8_t s_log_ready;
+static volatile uint32_t s_dropped;
+
+static void log_kick_locked(void)
+{
+    if ((s_active == 0U) && (s_count != 0U) &&
+        (HAL_UART_GetState(&huart7) == HAL_UART_STATE_READY))
+    {
+        if (HAL_UART_Transmit_DMA(&huart7, s_queue[s_head].data,
+                                  s_queue[s_head].len) == HAL_OK)
+        {
+            s_active = 1U;
+        }
+    }
+}
 
 void log_uart_init(void)
 {
-    if (s_log_mutex == NULL)
-    {
-        s_log_mutex = xSemaphoreCreateMutex();
-    }
-    s_log_ready = 1;
+    s_head = 0U;
+    s_tail = 0U;
+    s_count = 0U;
+    s_active = 0U;
+    s_dropped = 0U;
+    s_log_ready = 1U;
 }
 
-/**
- * @brief newlib 单字符输出钩子
- */
+/* 仅供启动阶段 printf 使用；任务中统一调用 log_printf。 */
 int __io_putchar(int ch)
 {
     uint8_t byte = (uint8_t)ch;
 
-    if (s_log_ready)
+    if (s_log_ready != 0U)
     {
-        (void)HAL_UART_Transmit(&huart7, &byte, 1, 5);
+        (void)HAL_UART_Transmit(&huart7, &byte, 1U, 5U);
     }
     return ch;
 }
 
 void log_printf(const char *fmt, ...)
 {
-    char buf[LOG_BUF_SIZE];
+    char local[LOG_BUF_SIZE];
     va_list ap;
     int len;
 
@@ -53,33 +76,47 @@ void log_printf(const char *fmt, ...)
         return;
     }
 
-    /* 先格式化到本地缓冲，再一次性输出，避免半行交错 */
     va_start(ap, fmt);
-    len = vsnprintf(buf, sizeof(buf), fmt, ap);
+    len = vsnprintf(local, sizeof(local), fmt, ap);
     va_end(ap);
 
     if (len <= 0)
     {
         return;
     }
-    if (len >= (int)sizeof(buf))
+    if (len >= (int)sizeof(local))
     {
-        len = (int)sizeof(buf) - 1;
+        len = (int)sizeof(local) - 1;
     }
 
-    if (s_log_mutex != NULL)
+    taskENTER_CRITICAL();
+    if (s_count < LOG_QUEUE_DEPTH)
     {
-        /* 最多等 20ms，宁可丢本行也不阻塞控制任务 */
-        if (xSemaphoreTake(s_log_mutex, pdMS_TO_TICKS(20)) != pdTRUE)
-        {
-            return;
-        }
+        memcpy(s_queue[s_tail].data, local, (size_t)len);
+        s_queue[s_tail].len = (uint16_t)len;
+        s_tail = (uint8_t)((s_tail + 1U) % LOG_QUEUE_DEPTH);
+        s_count++;
+        log_kick_locked();
     }
-
-    (void)HAL_UART_Transmit(&huart7, (uint8_t *)buf, (uint16_t)len, 50);
-
-    if (s_log_mutex != NULL)
+    else
     {
-        (void)xSemaphoreGive(s_log_mutex);
+        s_dropped++;
     }
+    taskEXIT_CRITICAL();
+}
+
+void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
+{
+    if ((huart == &huart7) && (s_active != 0U))
+    {
+        s_active = 0U;
+        s_head = (uint8_t)((s_head + 1U) % LOG_QUEUE_DEPTH);
+        s_count--;
+        log_kick_locked();
+    }
+}
+
+uint32_t log_uart_dropped_count(void)
+{
+    return s_dropped;
 }

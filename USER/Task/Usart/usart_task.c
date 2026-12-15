@@ -215,7 +215,6 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 
 void StartUsartTask(void const *argument)
 {
-    uint32_t last_print = 0U;
     uint32_t last_inject = 0U;
 
     (void)argument;
@@ -311,23 +310,6 @@ void StartUsartTask(void const *argument)
         }
 
         g_usart_diag.loop_cnt = s_stat.loop_cnt;
-
-#if ENABLE_DIAG_USART
-        if ((now - last_print) >= 1000U)
-        {
-            last_print = now;
-            log_printf("[USR] dbus=%lu err=%lu bytes=%lu rearm=%lu wl=%lu ch=%u/%u/%u/%u s=%u/%u\r\n",
-                       g_usart_diag.dbus_frames, g_usart_diag.dbus_err,
-                       g_usart_diag.dbus_bytes, g_usart_diag.uart_rearm,
-                       g_usart_diag.wl_bytes,
-                       (unsigned)(dbus_data_fdb.ch1 + 1024),
-                       (unsigned)(dbus_data_fdb.ch2 + 1024),
-                       (unsigned)(dbus_data_fdb.ch3 + 1024),
-                       (unsigned)(dbus_data_fdb.ch4 + 1024),
-                       (unsigned)dbus_data_fdb.sw1,
-                       (unsigned)dbus_data_fdb.sw2);
-        }
-#endif
 
         task_stat_end(&s_stat, HAL_GetTick());
         osDelay(1);

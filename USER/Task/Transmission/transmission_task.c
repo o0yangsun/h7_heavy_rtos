@@ -219,9 +219,8 @@ void StartTransmissionTask(void const *argument)
 {
     static trans_frame_t frame;
     uint8_t  chunk[32];
-    uint32_t last_tx_23;
-    uint32_t last_tx_24;
-    uint32_t last_print;
+    uint32_t next_tx_23;
+    uint32_t next_tx_24;
 
     (void)argument;
 
@@ -239,9 +238,8 @@ void StartTransmissionTask(void const *argument)
 
     task_stat_init(&s_stat, TRANS_TASK_PERIOD_MS);
 
-    last_tx_23 = HAL_GetTick();
-    last_tx_24 = last_tx_23;
-    last_print = last_tx_23;
+    next_tx_23 = HAL_GetTick() + TRANS_GIMBAL_FB_PERIOD_MS;
+    next_tx_24 = HAL_GetTick() + TRANS_SHOOT_STATUS_PERIOD_MS;
 
     log_printf("[TRN] up: USB BCP addr=0x%02X 23:%ums 24:%ums mode=%u\r\n",
                (unsigned)TRANS_FRAME_ADDR,
@@ -257,6 +255,8 @@ void StartTransmissionTask(void const *argument)
         uint16_t i;
 
         task_stat_begin(&s_stat, now);
+
+        trans_usb_poll();
 
 #if TRANS_RX_ENABLE
         while (drained < TRANS_RX_DRAIN_MAX)
@@ -295,7 +295,10 @@ void StartTransmissionTask(void const *argument)
         g_trans_diag.ring_overflow   = trans_usb_overflow_count();
         g_trans_diag.tx_busy         = trans_usb_tx_busy_count();
         g_trans_diag.tx_error        = trans_usb_tx_error_count();
+        g_trans_diag.log_dropped     = log_uart_dropped_count();
         g_trans_diag.loop_cnt        = s_stat.loop_cnt;
+        g_trans_diag.loop_dt_max_ms  = s_stat.dt_max_ms;
+        g_trans_diag.loop_overrun_cnt = s_stat.overrun_cnt;
 
         if ((s_vision.seq != 0U) &&
             ((now - s_vision.tick_ms) >= TRANS_RX_TIMEOUT_MS))
@@ -311,8 +314,9 @@ void StartTransmissionTask(void const *argument)
 #if ENABLE_TRANSMISSION
         if (trans_usb_ready() != 0U)
         {
-            if ((now - last_tx_23) >= TRANS_GIMBAL_FB_PERIOD_MS)
+            if ((int32_t)(now - next_tx_23) >= 0)
             {
+                uint32_t late_ms = now - next_tx_23;
                 gimbal_fdb_t fdb;
                 float yaw_deg;
                 float pitch_deg;
@@ -321,7 +325,15 @@ void StartTransmissionTask(void const *argument)
                 uint8_t payload[TRANS_GIMBAL_FB_PAYLOAD_LEN];
                 uint8_t plen;
 
-                last_tx_23 = now;
+                if (late_ms >= TRANS_GIMBAL_FB_PERIOD_MS)
+                {
+                    g_trans_diag.tx_0x23_missed += late_ms / TRANS_GIMBAL_FB_PERIOD_MS;
+                }
+                do
+                {
+                    next_tx_23 += TRANS_GIMBAL_FB_PERIOD_MS;
+                } while ((int32_t)(now - next_tx_23) >= 0);
+
                 /* GIM_USE_IMU_FEEDBACK=0 时 fdb 的 yaw/pitch 来自电机编码器，
                  * 是相对中位角，不是 IMU 绝对角，底盘转动后不保持绝对方位；
                  * 云台离线时沿用上次连续角。 */
@@ -358,16 +370,28 @@ void StartTransmissionTask(void const *argument)
                 {
                     g_trans_diag.tx_0x23++;
                 }
+                else
+                {
+                    g_trans_diag.tx_0x23_fail++;
+                }
             }
 
-            if ((now - last_tx_24) >= TRANS_SHOOT_STATUS_PERIOD_MS)
+            if ((int32_t)(now - next_tx_24) >= 0)
             {
+                uint32_t late_ms = now - next_tx_24;
                 uint8_t payload[TRANS_SHOOT_PAYLOAD_LEN];
                 uint8_t plen;
                 uint8_t can_fire;
                 uint8_t reject;
 
-                last_tx_24 = now;
+                if (late_ms >= TRANS_SHOOT_STATUS_PERIOD_MS)
+                {
+                    g_trans_diag.tx_0x24_missed += late_ms / TRANS_SHOOT_STATUS_PERIOD_MS;
+                }
+                do
+                {
+                    next_tx_24 += TRANS_SHOOT_STATUS_PERIOD_MS;
+                } while ((int32_t)(now - next_tx_24) >= 0);
 
                 /* 许可取自发射模块：故障优先，其次看拨盘是否到位 */
                 if (shoot_get_fault() != 0U)
@@ -396,31 +420,18 @@ void StartTransmissionTask(void const *argument)
                 {
                     g_trans_diag.tx_0x24++;
                 }
+                else
+                {
+                    g_trans_diag.tx_0x24_fail++;
+                }
             }
-        }
-#endif
 
-#if ENABLE_DIAG_TRANSMISSION
-        if ((now - last_print) >= 1000U)
+            trans_usb_poll();
+        }
+        else
         {
-            last_print = now;
-            log_printf("[TRN] L%u rx%lu 12:%lu 22:%lu F0:%lu E%lu/%lu/%lu T%lu/%lu b%lu o%lu y%.0f p%.0f m%u v%u\r\n",
-                       (unsigned)trans_link_online(),
-                       (unsigned long)g_trans_diag.rx_frames,
-                       (unsigned long)g_trans_diag.rx_0x12,
-                       (unsigned long)g_trans_diag.rx_0x22,
-                       (unsigned long)g_trans_diag.rx_0xf0,
-                       (unsigned long)g_trans_diag.checksum_errors,
-                       (unsigned long)g_trans_diag.length_errors,
-                       (unsigned long)g_trans_diag.address_errors,
-                       (unsigned long)g_trans_diag.tx_0x23,
-                       (unsigned long)g_trans_diag.tx_0x24,
-                       (unsigned long)g_trans_diag.tx_busy,
-                       (unsigned long)g_trans_diag.ring_overflow,
-                       s_yaw_unwrap.continuous_deg,
-                       s_pitch_deg,
-                       (unsigned)s_gimbal_mode,
-                       (unsigned)s_vision.mode);
+            next_tx_23 = now + TRANS_GIMBAL_FB_PERIOD_MS;
+            next_tx_24 = now + TRANS_SHOOT_STATUS_PERIOD_MS;
         }
 #endif
 

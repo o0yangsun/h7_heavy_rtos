@@ -20,7 +20,6 @@ volatile motor_diag_t g_motor_diag;
 
 #if ENABLE_MOTOR_CAN1_MONITOR
 static uint32_t s_can1_first_rx   = 0U;
-static uint32_t s_can1_last_print = 0U;
 #endif
 static uint32_t s_map_dump_at = 0U;
 
@@ -465,8 +464,6 @@ static void bench_inject_feedback(void)
 
 void StartMotorTask(void const *argument)
 {
-    uint32_t last_print_ms = 0;
-
     (void)argument;
 
     /* 1. 配过滤器 / 启动三条总线 / 开 RX 中断 */
@@ -574,23 +571,6 @@ void StartMotorTask(void const *argument)
             log_printf("[CAN1] first frame! id=0x%03X  → 接收链路通\r\n",
                        g_motor_diag.last_id[0]);
         }
-        {
-            uint32_t now_ms2 = HAL_GetTick();
-            if ((now_ms2 - s_can1_last_print) >= 1000U)
-            {
-                uint32_t ecr = hfdcan1.Instance->ECR;
-                uint32_t psr = hfdcan1.Instance->PSR;
-
-                s_can1_last_print = now_ms2;
-                log_printf("[CAN1] tx=%lu err=%lu rx=%lu any=%lu id=0x%03X "
-                           "TEC=%lu LEC=%lu dead=%u\r\n",
-                           g_motor_diag.tx_count, g_motor_diag.tx_error,
-                           g_motor_diag.rx_count[0], g_motor_diag.rx_any[0],
-                           g_motor_diag.last_id[0],
-                           ecr & 0xFFU, psr & 0x7U,
-                           (unsigned)(g_motor_diag.dead_mask & 0x1U));
-            }
-        }
 #endif
 
         {
@@ -606,41 +586,6 @@ void StartMotorTask(void const *argument)
             }
             g_motor_diag.online_mask = mask;
         }
-
-#if ENABLE_DIAG_MOTOR
-        /* 1Hz 打印，调试期用；上车前把 ENABLE_DIAG_MOTOR 置 0 */
-        if ((uint32_t)(HAL_GetTick() - last_print_ms) >= 1000U)
-        {
-            last_print_ms = HAL_GetTick();
-            log_printf("[MTR] n=%u tx=%lu err=%lu bo=%lu dead=%u rx=%lu/%lu/%lu onl=0x%03X",
-                   g_motor_diag.motor_count,
-                   (unsigned long)g_motor_diag.tx_count,
-                   (unsigned long)g_motor_diag.tx_error,
-                   (unsigned long)g_motor_diag.busoff,
-                   g_motor_diag.dead_mask,
-                   (unsigned long)g_motor_diag.rx_count[0],
-                   (unsigned long)g_motor_diag.rx_count[1],
-                   (unsigned long)g_motor_diag.rx_count[2],
-                   g_motor_diag.online_mask);
-
-            /* 抽头打印 0 号电机的解码结果，用来核对字节序/符号位有没有解错 */
-            if (g_motor_diag.motor_count > 0U)
-            {
-                dj_motor_object_t *m0 = dj_motor_get_by_index(0);
-
-                log_printf(" m0=%u/%d/%u", m0->measure.ecd,
-                       m0->measure.speed_rpm,
-                       m0->measure.temperature);
-            }
-            log_printf(" any=%lu/%lu/%lu lid=%03lX/%03lX/%03lX\r\n",
-                       (unsigned long)g_motor_diag.rx_any[0],
-                       (unsigned long)g_motor_diag.rx_any[1],
-                       (unsigned long)g_motor_diag.rx_any[2],
-                       (unsigned long)g_motor_diag.last_id[0],
-                       (unsigned long)g_motor_diag.last_id[1],
-                       (unsigned long)g_motor_diag.last_id[2]);
-        }
-#endif
 
         osDelay(1);
     }
