@@ -126,6 +126,8 @@ typedef struct
  * 若把 yaw 反馈切回编码器，需同时打开 GIM_USE_FIXED_CENTER。 */
 #define GIM_YAW_CENTER_ECD          7506U
 #define GIM_PITCH_CENTER_ECD        0U
+/* 云台朝车头时的 yaw 逻辑角记录（°，0x23 反馈），仅作调试对照，不参与控制 */
+#define GIM_YAW_FORWARD_DEG         (-175.0f)
 
 /* yaw 方位基准的取点条件：上电或重取时必须静止这么久才认 */
 #define YAW_CENTER_SETTLE_MS        800U    /* 静止持续时间 */
