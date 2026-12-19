@@ -108,6 +108,9 @@ static float            s_vision_yaw_ff_dps = 0.0f; /* yaw 外环角速度前馈
 static uint8_t          s_auto_aim_was      = 0U;
 static uint8_t          s_vision_tracking   = 0U;   /* 1 = 当前跟踪有效目标 */
 static uint32_t         s_vision_seq        = 0U;
+static float            s_vision_yaw_target_last = 0.0f;
+static uint8_t          s_vision_has_target  = 0U;
+static uint32_t         s_vision_tick_last   = 0U;
 static volatile uint32_t s_vision_yaw_reject = 0U;  /* 目标跳变保护拒绝计数 */
 
 /* ------------------------------- 内部函数声明 ------------------------------ */
@@ -961,7 +964,8 @@ static void gimbal_vision_update(const trans_vision_cmd_t *vision, uint8_t auto_
             gimbal_request_yaw_capture();
             s_vision_tracking = 0U;
         }
-        s_vision_yaw_ff_dps = 0.0f;
+        s_vision_yaw_ff_dps  = 0.0f;
+        s_vision_has_target  = 0U;
     }
     else if (vision->seq != s_vision_seq)
     {
@@ -969,8 +973,38 @@ static void gimbal_vision_update(const trans_vision_cmd_t *vision, uint8_t auto_
         float pitch_target = (float)vision->pitch_mdeg * 0.001f;
         float yaw_vel      = (float)vision->yaw_vel_mdeg_s * 0.001f;
         float yaw_acc      = (float)vision->yaw_acc_mdeg_s2 * 0.001f;
+        float dt_s         = 0.0f;
+        float est_rate     = 0.0f;
+        float jump         = 0.0f;
+        uint8_t ff_ok      = 1U;
 
         s_vision_seq = vision->seq;
+
+        if (s_vision_has_target != 0U)
+        {
+            uint32_t dt_ms = (uint32_t)(vision->tick_ms - s_vision_tick_last);
+
+            jump = fabsf(yaw_target - s_vision_yaw_target_last);
+            if (dt_ms != 0U)
+            {
+                dt_s = (float)dt_ms * 0.001f;
+                est_rate = (yaw_target - s_vision_yaw_target_last) / dt_s;
+            }
+
+            /* 单帧目标跳变视为装甲板切换，或前馈与目标变化率不符时丢弃前馈 */
+            if (jump > VISION_YAW_FF_JUMP_DEG)
+            {
+                ff_ok = 0U;
+            }
+            else if (fabsf(yaw_vel - est_rate) > VISION_YAW_FF_VEL_ERR_DPS)
+            {
+                ff_ok = 0U;
+            }
+        }
+
+        s_vision_yaw_target_last = yaw_target;
+        s_vision_has_target      = 1U;
+        s_vision_tick_last       = vision->tick_ms;
 
         if ((s_fdb.online[AXIS_YAW] != false) &&
             (fabsf(yaw_target - s_fdb.yaw_deg) <= VISION_YAW_TARGET_JUMP_DEG))
@@ -984,8 +1018,10 @@ static void gimbal_vision_update(const trans_vision_cmd_t *vision, uint8_t auto_
             s_axis[AXIS_PITCH].target_deg = float_constrain(pitch_target,
                                                             GIM_PITCH_MIN_DEG,
                                                             GIM_PITCH_MAX_DEG);
-            s_vision_yaw_ff_dps = VISION_YAW_VEL_FF_GAIN * yaw_vel
-                                + VISION_YAW_ACC_FF_GAIN_S * yaw_acc;
+            s_vision_yaw_ff_dps = (ff_ok != 0U)
+                                ? (VISION_YAW_VEL_FF_GAIN * yaw_vel
+                                   + VISION_YAW_ACC_FF_GAIN_S * yaw_acc)
+                                : 0.0f;
             s_vision_yaw_ff_dps = float_constrain(s_vision_yaw_ff_dps,
                                                   -VISION_YAW_MAX_DPS,
                                                   VISION_YAW_MAX_DPS);
@@ -1001,6 +1037,7 @@ static void gimbal_vision_update(const trans_vision_cmd_t *vision, uint8_t auto_
             }
             s_vision_tracking   = 0U;
             s_vision_yaw_ff_dps = 0.0f;
+            s_vision_has_target = 0U;
         }
     }
 }

@@ -319,6 +319,8 @@ typedef struct
 #define VISION_YAW_VEL_FF_GAIN          1.0f     /* 0x22 yaw 角速度前馈增益 */
 #define VISION_YAW_ACC_FF_GAIN_S        0.08f    /* 0x22 yaw 角加速度前馈等效超前时间 */
 #define VISION_YAW_TARGET_JUMP_DEG      300.0f   /* 单帧目标与当前反馈偏差上限 */
+#define VISION_YAW_FF_JUMP_DEG          5.0f     /* 单帧目标跳变超过此值视为装甲板切换，前馈清零 */
+#define VISION_YAW_FF_VEL_ERR_DPS       100.0f   /* 前馈角速度与目标差分变化率不一致门限 */
 
 /* ------------------------------ 特殊机构参数 ------------------------------ */
 #define SPECIAL_PERIOD_MS           20U

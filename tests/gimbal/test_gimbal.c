@@ -143,6 +143,9 @@ static void reset_state(void)
     s_vision_tracking     = 0U;
     s_vision_seq          = 0U;
     s_vision_yaw_reject   = 0U;
+    s_vision_yaw_target_last = 0.0f;
+    s_vision_has_target      = 0U;
+    s_vision_tick_last       = 0U;
     s_pitch_capture_pending = 1U;
     s_yaw_capture_pending   = 1U;
     s_imu_invalid_latched   = 0U;
@@ -708,7 +711,8 @@ static void test_vision_target_update(void)
     assert(s_vision_tracking == 1U);
     assert(fabsf(s_axis[AXIS_YAW].target_deg - 15.0f) < 1e-4f);
     assert(fabsf(s_axis[AXIS_PITCH].target_deg - GIM_PITCH_MAX_DEG) < 1e-4f);
-    assert(fabsf(s_vision_yaw_ff_dps - VISION_YAW_MAX_DPS) < 1e-4f);
+    /* 目标从 25° 跳到 15° 视为装甲板切换，前馈清零 */
+    assert(s_vision_yaw_ff_dps == 0.0f);
 
     v.seq = 3U;
     v.mode = 1U;
@@ -718,11 +722,22 @@ static void test_vision_target_update(void)
     gimbal_vision_update(&v, 1U);
     assert(fabsf(s_axis[AXIS_PITCH].target_deg - GIM_PITCH_MIN_DEG) < 1e-4f);
 
+    /* 目标小幅变化但前馈角速度与变化率不一致时丢弃前馈 */
+    v.seq = 30U;
+    v.mode = 1U;
+    v.yaw_mdeg = 17000;
+    v.pitch_mdeg = -5000;
+    v.yaw_vel_mdeg_s = 200000;
+    gimbal_vision_update(&v, 1U);
+    assert(s_vision_tracking == 1U);
+    assert(fabsf(s_axis[AXIS_YAW].target_deg - 17.0f) < 1e-4f);
+    assert(s_vision_yaw_ff_dps == 0.0f);
+
     /* 同 seq 不重复更新 */
-    v.seq = 3U;
+    v.seq = 30U;
     v.yaw_mdeg = 20000;
     gimbal_vision_update(&v, 1U);
-    assert(fabsf(s_axis[AXIS_YAW].target_deg - 15.0f) < 1e-4f);
+    assert(fabsf(s_axis[AXIS_YAW].target_deg - 17.0f) < 1e-4f);
 
     /* 单帧目标跳变保护 */
     v.seq = 4U;
