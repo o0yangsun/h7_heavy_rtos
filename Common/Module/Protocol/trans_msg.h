@@ -27,6 +27,9 @@ extern "C" {
 #define TRANS_SHOOT_PAYLOAD_LEN     7U
 #define TRANS_CHASSIS_PAYLOAD_LEN   24U
 
+/* 0x22 mode 字节：低 2 位为模式(0/1/2)，bit7 为旋转靶(小陀螺)标志 */
+#define TRANS_VISION_FLAG_SPIN_TARGET 0x80U
+
 /* 0x13/0x10/0x11/0xE0 本轮未实现：
  * 0x13 等待云台 IMU 数据源；0x10/0x11 等待底盘反馈/里程计；
  * 0xE0 等待错误上报需求。 */
@@ -51,7 +54,8 @@ typedef enum
 
 typedef struct
 {
-    uint8_t  mode;              /**< 0 无目标, 1 有目标, 2 请求开火 */
+    uint8_t  mode;              /**< 低 2 位：0 无目标, 1 有目标, 2 请求开火 */
+    uint8_t  spin;              /**< 1 = 旋转靶(小陀螺)标志 */
     int32_t  yaw_mdeg;
     int32_t  yaw_vel_mdeg_s;
     int32_t  yaw_acc_mdeg_s2;

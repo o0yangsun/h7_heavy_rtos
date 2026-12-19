@@ -146,6 +146,7 @@ static void reset_state(void)
     s_vision_yaw_target_last = 0.0f;
     s_vision_has_target      = 0U;
     s_vision_tick_last       = 0U;
+    s_vision_spin            = 0U;
     s_pitch_capture_pending = 1U;
     s_yaw_capture_pending   = 1U;
     s_imu_invalid_latched   = 0U;
@@ -738,6 +739,20 @@ static void test_vision_target_update(void)
     v.yaw_mdeg = 20000;
     gimbal_vision_update(&v, 1U);
     assert(fabsf(s_axis[AXIS_YAW].target_deg - 17.0f) < 1e-4f);
+
+    /* 旋转靶标志随目标帧透传 */
+    v.seq = 31U;
+    v.mode = 1U;
+    v.yaw_mdeg = 17000;
+    v.pitch_mdeg = -5000;
+    v.yaw_vel_mdeg_s = 0;
+    v.spin = 1U;
+    gimbal_vision_update(&v, 1U);
+    assert(s_vision_spin == 1U);
+    v.seq = 32U;
+    v.spin = 0U;
+    gimbal_vision_update(&v, 1U);
+    assert(s_vision_spin == 0U);
 
     /* 单帧目标跳变保护 */
     v.seq = 4U;

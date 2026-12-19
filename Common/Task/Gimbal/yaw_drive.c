@@ -33,6 +33,7 @@ typedef struct
     volatile uint8_t   enabled;
     volatile int16_t   limit;       /**< 当前输出上限，锁头与对接层不同 */
     float              rpm_lpf;     /**< 低通后的转速反馈，rpm */
+    int8_t             ref_sign;    /**< 目标角速度方向，用于换向积分复位 */
 } yaw_drive_t;
 
 static yaw_drive_t s_yaw;
@@ -57,9 +58,10 @@ static int16_t yaw_ctrl_cb(const dj_motor_measure_t *m, void *ctx)
     if ((!m->online) || (y->enabled == 0U))
     {
         pid_clear(y->pid_speed);
-        y->out     = 0;
-        y->rpm_lpf = 0.0f;
-        y->act_dps = 0.0f;
+        y->out      = 0;
+        y->rpm_lpf  = 0.0f;
+        y->act_dps  = 0.0f;
+        y->ref_sign = 0;
         return 0;
     }
 
@@ -71,6 +73,27 @@ static int16_t yaw_ctrl_cb(const dj_motor_measure_t *m, void *ctx)
     /* 编码器 1 ms 窗口的量化噪声约 ±1 rpm，KP 放大后成为高频嗡声 */
     y->rpm_lpf += YAW_SPEED_LPF_ALPHA * (rpm_meas - y->rpm_lpf);
     y->act_dps  = y->rpm_lpf * RPM_2_ANGLE_PER_SEC;
+
+    /* 目标角速度换向时清积分，避免反向时积分饱和拖慢换向 */
+    {
+        int8_t s = 0;
+
+        if (y->ref_dps > YAW_SPEED_REV_RESET_DPS)
+        {
+            s = 1;
+        }
+        else if (y->ref_dps < -YAW_SPEED_REV_RESET_DPS)
+        {
+            s = -1;
+        }
+
+        if ((s != 0) && (y->ref_sign != 0) && (s != y->ref_sign))
+        {
+            pid_clear(y->pid_speed);
+        }
+
+        y->ref_sign = s;
+    }
 
     err = rpm_ref - y->rpm_lpf;
     out = pid_calculate(y->pid_speed, y->rpm_lpf, rpm_ref);

@@ -155,8 +155,10 @@ typedef struct
 #define GIM_ECD_PER_DEG             (8192.0f / 360.0f)
 
 /* yaw 串级参数 */
-#define YAW_ANGLE_KP                16.0f
+#define YAW_ANGLE_KP                18.0f
 #define YAW_ANGLE_KD                0.8f        /* 角速度阻尼，抑制内外环延迟引起的过冲振荡 */
+#define YAW_SPIN_ANGLE_KP           22.0f       /* 旋转靶(小陀螺)模式 yaw 外环比例 */
+#define YAW_SPIN_ANGLE_KD           0.6f        /* 旋转靶模式 yaw 角速度阻尼 */
 #define YAW_ANGLE_MAX               250.0f      /* 外环输出上限，°/s */
 /* 速度环刚度。外环在上板、内环在下板，跨板延迟限制可用增益。 */
 #define YAW_SPEED_KP                600.0f
@@ -164,6 +166,7 @@ typedef struct
 #define YAW_SPEED_KI                3000.0f
 /* 速度反馈低通系数（1 kHz 下 τ≈1/α 毫秒），抑制上板 IMU 角速度噪声被 KP 放大 */
 #define YAW_SPEED_LPF_ALPHA         0.15f
+#define YAW_SPEED_REV_RESET_DPS     5.0f    /* 目标角速度换向清积分门限，°/s */
 #define YAW_SPEED_ILIM              18000.0f    /* 不低于保持输出上限，否则静止时总力矩提前封顶，静摩擦区残留角度偏差 */
 #define YAW_MAX_VOLT                20000.0f    /* 速度环 PID 自身限幅，GM6020 满量程 ±25000 */
 /* yaw 力矩天花板。静止保持出力约 3000，上限决定顶推时的最大保持力矩。 */

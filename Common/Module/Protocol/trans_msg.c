@@ -130,12 +130,13 @@ uint8_t trans_msg_parse_vision(const trans_frame_t *f, trans_vision_cmd_t *out, 
     }
 
     mode = f->data[0];
-    if (mode > 2U)
+    out->mode = mode & 0x03U;
+    out->spin = (mode & TRANS_VISION_FLAG_SPIN_TARGET) ? 1U : 0U;
+    if (out->mode > 2U)
     {
         return 0U;
     }
 
-    out->mode            = mode;
     out->yaw_mdeg        = trans_msg_get_i32(&f->data[1]);
     out->yaw_vel_mdeg_s  = trans_msg_get_i32(&f->data[5]);
     out->yaw_acc_mdeg_s2 = trans_msg_get_i32(&f->data[9]);

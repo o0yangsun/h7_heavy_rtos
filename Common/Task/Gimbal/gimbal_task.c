@@ -108,6 +108,7 @@ static float            s_vision_yaw_ff_dps = 0.0f; /* yaw 外环角速度前馈
 static uint8_t          s_auto_aim_was      = 0U;
 static uint8_t          s_vision_tracking   = 0U;   /* 1 = 当前跟踪有效目标 */
 static uint32_t         s_vision_seq        = 0U;
+static uint8_t          s_vision_spin       = 0U;   /* 1 = 当前目标为旋转靶(小陀螺) */
 static float            s_vision_yaw_target_last = 0.0f;
 static uint8_t          s_vision_has_target  = 0U;
 static uint32_t         s_vision_tick_last   = 0U;
@@ -889,6 +890,10 @@ static void gimbal_yaw_outer_step(void)
     }
     else
     {
+        float angle_kp = (s_vision_spin != 0U) ? YAW_SPIN_ANGLE_KP : YAW_ANGLE_KP;
+        float angle_kd = (s_vision_spin != 0U) ? YAW_SPIN_ANGLE_KD : YAW_ANGLE_KD;
+
+        pid_set_gains(ax->pid_angle, angle_kp, 0.0f, 0.0f);
         ref_dps = pid_calculate(ax->pid_angle, ang, ax->target_deg);
         /* 手动积分目标时叠加目标速率前馈，消除比例外环跟随斜坡的稳态滞后 */
         ref_dps += s_yaw_target_rate_dps;
@@ -896,11 +901,11 @@ static void gimbal_yaw_outer_step(void)
         /* 角速度阻尼：手动/锁头以手动目标速率为参考，自瞄跟踪以视觉速度前馈为参考 */
         if ((s_auto_aim_armed != 0U) && (s_vision_tracking != 0U))
         {
-            ref_dps += YAW_ANGLE_KD * (s_vision_yaw_ff_dps - s_fdb.yaw_speed_dps);
+            ref_dps += angle_kd * (s_vision_yaw_ff_dps - s_fdb.yaw_speed_dps);
         }
         else
         {
-            ref_dps += YAW_ANGLE_KD * (s_yaw_target_rate_dps - s_fdb.yaw_speed_dps);
+            ref_dps += angle_kd * (s_yaw_target_rate_dps - s_fdb.yaw_speed_dps);
         }
 
         ref_dps = float_constrain(ref_dps, -YAW_ANGLE_MAX, YAW_ANGLE_MAX);
@@ -966,6 +971,7 @@ static void gimbal_vision_update(const trans_vision_cmd_t *vision, uint8_t auto_
         }
         s_vision_yaw_ff_dps  = 0.0f;
         s_vision_has_target  = 0U;
+        s_vision_spin        = 0U;
     }
     else if (vision->seq != s_vision_seq)
     {
@@ -1026,6 +1032,7 @@ static void gimbal_vision_update(const trans_vision_cmd_t *vision, uint8_t auto_
                                                   -VISION_YAW_MAX_DPS,
                                                   VISION_YAW_MAX_DPS);
             s_vision_tracking = 1U;
+            s_vision_spin     = vision->spin;
         }
         else
         {
@@ -1038,6 +1045,7 @@ static void gimbal_vision_update(const trans_vision_cmd_t *vision, uint8_t auto_
             s_vision_tracking   = 0U;
             s_vision_yaw_ff_dps = 0.0f;
             s_vision_has_target = 0U;
+            s_vision_spin       = 0U;
         }
     }
 }
