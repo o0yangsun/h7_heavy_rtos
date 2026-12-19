@@ -91,6 +91,8 @@ static float inv_sqrt(float x)
     i = 0x5F375A86 - (i >> 1);
     memcpy(&y, &i, sizeof(y));
     y = y * (1.5f - (halfx * y * y));
+    /* 一次迭代残差使四元数模长偏小约 0.17%，量测更新会借此持续转动 yaw */
+    y = y * (1.5f - (halfx * y * y));
 
     return y;
 }
@@ -661,8 +663,25 @@ void quat_ekf_update(const float gyro[3], const float accel[3], float dt)
             }
         }
 
-        /* yaw 不可观测，四元数第 3 分量不修正 */
-        dx[3] = 0.0f;
+        /* 重力量测对绕重力方向的航向不可观测，从修正量里投影掉该方向分量，
+         * 只保留俯仰/横滚修正，避免大航向角下重力更新把 yaw 拉偏 */
+        {
+            float t0 = 0.5f * (-q1 * h[0] - q2 * h[1] - q3 * h[2]);
+            float t1 = 0.5f * ( q0 * h[0] + q2 * h[2] - q3 * h[1]);
+            float t2 = 0.5f * ( q0 * h[1] - q1 * h[2] + q3 * h[0]);
+            float t3 = 0.5f * ( q0 * h[2] + q1 * h[1] - q2 * h[0]);
+            float tt = t0 * t0 + t1 * t1 + t2 * t2 + t3 * t3;
+
+            if (tt > 1e-12f)
+            {
+                float c = (dx[0] * t0 + dx[1] * t1 + dx[2] * t2 + dx[3] * t3) / tt;
+
+                dx[0] -= c * t0;
+                dx[1] -= c * t1;
+                dx[2] -= c * t2;
+                dx[3] -= c * t3;
+            }
+        }
 
         {
             uint8_t bad = 0U;
