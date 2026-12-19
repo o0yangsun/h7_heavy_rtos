@@ -890,9 +890,12 @@ static void gimbal_yaw_outer_step(void)
         /* 手动积分目标时叠加目标速率前馈，消除比例外环跟随斜坡的稳态滞后 */
         ref_dps += s_yaw_target_rate_dps;
 
-        /* 手动/锁头保持：按角速度误差加阻尼，抑制跨板延迟造成的过冲振荡。
-         * 自瞄由视觉前馈主导，不叠加此阻尼，保持原跟踪特性。 */
-        if (s_auto_aim_armed == 0U)
+        /* 角速度阻尼：手动/锁头以手动目标速率为参考，自瞄跟踪以视觉速度前馈为参考 */
+        if ((s_auto_aim_armed != 0U) && (s_vision_tracking != 0U))
+        {
+            ref_dps += YAW_ANGLE_KD * (s_vision_yaw_ff_dps - s_fdb.yaw_speed_dps);
+        }
+        else
         {
             ref_dps += YAW_ANGLE_KD * (s_yaw_target_rate_dps - s_fdb.yaw_speed_dps);
         }

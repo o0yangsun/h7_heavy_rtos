@@ -491,16 +491,16 @@ static void test_yaw_outer_loop_and_lock(void)
     s_axis[AXIS_YAW].target_deg = -20.0f;
     gimbal_yaw_outer_step();
     assert(gimbal_get_yaw_ref(&dps) == 1U);
-    assert(fabsf(dps) < 0.01f);
+    assert(fabsf(dps - 10.0f * YAW_ANGLE_KD) < 0.02f);
 
     /* 对接层手动角速度不再旁路外环（s_yaw_manual_dps 非 0 仍走角度环） */
     s_yaw_manual_dps = 50.0f;
     gimbal_yaw_outer_step();
     assert(gimbal_get_yaw_ref(&dps) == 1U);
-    assert(fabsf(dps) < 0.01f);
+    assert(fabsf(dps - 10.0f * YAW_ANGLE_KD) < 0.02f);
     s_yaw_manual_dps = 0.0f;
 
-    /* 跟踪目标时叠加视觉角速度前馈并限幅 */
+    /* 跟踪目标时角速度阻尼以视觉前馈为目标速率，并叠加视觉角速度前馈 */
     s_auto_aim_armed = 1U;
     s_yaw_lock = 0U;
     s_vision_tracking = 1U;
@@ -509,13 +509,17 @@ static void test_yaw_outer_loop_and_lock(void)
     s_axis[AXIS_YAW].target_deg = -20.0f;
     gimbal_yaw_outer_step();
     assert(gimbal_get_yaw_ref(&dps) == 1U);
-    assert(fabsf(dps - 40.0f) < 0.05f);
+    assert(fabsf(dps - clampf(clampf(50.0f * YAW_ANGLE_KD, -YAW_ANGLE_MAX,
+                                     YAW_ANGLE_MAX) + 40.0f,
+                                -VISION_YAW_MAX_DPS, VISION_YAW_MAX_DPS)) < 0.1f);
 
     s_vision_yaw_ff_dps = 400.0f;
     pid_clear(s_axis[AXIS_YAW].pid_angle);
     gimbal_yaw_outer_step();
     assert(gimbal_get_yaw_ref(&dps) == 1U);
-    assert(fabsf(dps - VISION_YAW_MAX_DPS) < 0.05f);
+    assert(fabsf(dps - clampf(clampf(410.0f * YAW_ANGLE_KD, -YAW_ANGLE_MAX,
+                                     YAW_ANGLE_MAX) + 400.0f,
+                                -VISION_YAW_MAX_DPS, VISION_YAW_MAX_DPS)) < 0.1f);
 
     /* IMU 短暂无效：停参考、下线，但保留基准与目标，恢复后继续按原目标保持 */
     g_test_att.valid = 0U;

@@ -155,8 +155,8 @@ typedef struct
 #define GIM_ECD_PER_DEG             (8192.0f / 360.0f)
 
 /* yaw 串级参数 */
-#define YAW_ANGLE_KP                26.0f
-#define YAW_ANGLE_KD                1.5f        /* 角速度阻尼，抑制内外环延迟引起的过冲振荡 */
+#define YAW_ANGLE_KP                16.0f
+#define YAW_ANGLE_KD                0.8f        /* 角速度阻尼，抑制内外环延迟引起的过冲振荡 */
 #define YAW_ANGLE_MAX               250.0f      /* 外环输出上限，°/s */
 /* 速度环刚度。外环在上板、内环在下板，跨板延迟限制可用增益。 */
 #define YAW_SPEED_KP                600.0f
