@@ -317,7 +317,7 @@ typedef struct
 /* 视觉自瞄控制参数 */
 #define VISION_YAW_MAX_DPS              250.0f   /* 视觉 yaw 参考角速度限幅 */
 #define VISION_YAW_VEL_FF_GAIN          1.0f     /* 0x22 yaw 角速度前馈增益 */
-#define VISION_YAW_ACC_FF_GAIN_S        0.0f     /* 0x22 yaw 角加速度前馈等效超前时间，0 = 暂不使用 */
+#define VISION_YAW_ACC_FF_GAIN_S        0.08f    /* 0x22 yaw 角加速度前馈等效超前时间 */
 #define VISION_YAW_TARGET_JUMP_DEG      300.0f   /* 单帧目标与当前反馈偏差上限 */
 
 /* ------------------------------ 特殊机构参数 ------------------------------ */
