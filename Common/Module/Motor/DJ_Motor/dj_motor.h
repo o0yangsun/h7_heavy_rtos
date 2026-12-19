@@ -4,8 +4,8 @@
   * @brief   大疆电机驱动（M3508 / M2006 / GM6020），支持 FDCAN1/2/3
   *
   * 发送按总线 x 帧分 9 个槽位，每槽 8 字节，最多 4 个电机。
-  *   3508/2006：0x200(ID1-4) / 0x1FF(ID5-8)，电流 ±16384
-  *   GM6020   ：0x1FF(ID1-4) / 0x2FF(ID5-7)，电压 ±30000
+  *   3508/2006：0x200(ID1-4) / 0x1FF(ID5-8)，分别为 ±16384 / ±10000
+  *   GM6020   ：0x1FF(ID1-4) / 0x2FF(ID5-7)，电压 ±25000
   * 反馈按报文 ID 查表，不按电机 ID 推算。
   ******************************************************************************
   */
@@ -56,9 +56,13 @@ typedef struct
     uint16_t ecd;                   /**< 机械角 0~8191 */
     int16_t  speed_rpm;             /**< 转子转速 rpm，原始值 */
     float    speed_rpm_f;           /**< 一阶平滑后的转速 rpm，供速度环使用 */
-    int16_t  real_current;          /**< 3508: 实际电流值; 6020: 转矩电流 */
+    int16_t  real_current;          /**< 转矩电流反馈原始值，不是母线电流或安培数 */
     float    real_current_f;        /**< 一阶平滑后的电流 */
-    uint8_t  temperature;           /**< 温度 ℃ */
+    uint8_t  temperature;           /**< 温度 ℃，C610 无此字段 */
+    bool     temperature_valid;
+    uint8_t  esc_error;             /**< C620/C610 DATA[7]，按型号解释 */
+    uint8_t  first_esc_error;       /**< ISR 保留瞬态故障，直到控制板复位 */
+    bool     overheat_seen;
     int16_t  last_ecd;              /**< 上一帧 ecd，用于多圈累加 */
     int32_t  total_round;           /**< 多圈计数 */
     float    angle_single_round;    /**< 0~360° */
@@ -73,13 +77,80 @@ struct dj_motor_object;
  * @brief 控制回调
  * @param measure 当前反馈（只读）
  * @param ctx     注册时传入的上下文指针
- * @return 3508/2006: -16384~16384 电流；GM6020: -30000~30000 电压
+ * @return 原始指令，统一发送前按型号和保护状态限幅
  * @note  在 MotorTask 的 1kHz 上下文中调用，不可阻塞
  */
 typedef int16_t (*dj_motor_ctrl_fn)(const dj_motor_measure_t *measure, void *ctx);
 
-/** 超速保护：连续超过门限这么多毫秒后锁死 */
+/**
+ * @brief 保护前准备回调，在 MotorTask 调用 dj_guard_begin 前执行
+ * @param measure 当前反馈快照（只读）
+ * @param ctx     注册时传入的上下文指针
+ * @note  用于写入本周期控制上下文和授权状态，不可阻塞
+ */
+typedef void (*dj_motor_prepare_fn)(const dj_motor_measure_t *measure, void *ctx);
+
+/** 连续超速的控制周期数 */
 #define DJ_OVERSPEED_TRIP           20U
+
+typedef enum {
+    DJ_LOAD_GENERAL = 0, DJ_LOAD_WHEEL, DJ_LOAD_PITCH, DJ_LOAD_YAW,
+    DJ_LOAD_ROD, DJ_LOAD_FRICTION, DJ_LOAD_TRIGGER
+} dj_load_e;
+
+typedef enum {
+    DJ_GUARD_CTX_UNKNOWN = 0,   /* 尚未提供上下文 */
+    DJ_GUARD_CTX_HOLD,          /* 静止保位 */
+    DJ_GUARD_CTX_MOTION,        /* 有动作目标 */
+    DJ_GUARD_CTX_INHIBITED      /* 被撤权或保护抑制 */
+} dj_guard_ctx_e;
+
+enum {
+    DJ_FAULT_OFFLINE = 1U, DJ_FAULT_ESC = 2U, DJ_FAULT_TEMP = 4U,
+    DJ_FAULT_STALL = 8U, DJ_FAULT_SPEED = 16U, DJ_FAULT_GROUP = 32U,
+    DJ_FAULT_POSITION = 64U, DJ_FAULT_LINK = 128U,
+    DJ_FAULT_HOLD = 256U,       /* 拨盘保位时持续低速大电流 */
+    DJ_FAULT_CMD_SAT = 512U,    /* 指令持续饱和且低速，未确认过载 */
+    DJ_FAULT_COMMAND = 1024U    /* 非法或不支持的控制模式 */
+};
+
+typedef struct {
+    uint8_t context;            /* dj_guard_ctx_e，最近一次控制阶段 */
+    uint8_t mode;               /* 负载相关模式，拨盘取 shoot_trigger_mode_e */
+    uint8_t synced;
+    uint8_t authorized;
+    uint8_t pending;
+} dj_guard_state_t;
+
+typedef struct {
+    uint32_t tick_ms, feedback_age_ms;
+    uint16_t reason;
+    uint8_t  context;
+    uint8_t  mode;
+    uint8_t  synced;
+    uint8_t  authorized;
+    uint8_t  pending;
+    int16_t  rpm, current_raw, previous_cmd, requested_cmd, final_cmd;
+    uint8_t  temperature, esc_error;
+    bool     temperature_valid;
+    float    angle_deg, error_deg;  /* 转子角；error_deg 仅拨盘提供 */
+} dj_fault_record_t;
+
+typedef struct {
+    uint16_t active, latched;
+    bool     had_feedback, timing;
+    bool     hold_active;           /* 保位受力保护，仅在明确撤权后清除 */
+    bool     sat_active;            /* 指令饱和保护，有效请求回落后清除 */
+    bool     request_valid;         /* 上周期回调在有效反馈上给出请求 */
+    uint8_t  stall_kind;
+    uint32_t stall_since;
+    int16_t  final_cmd;             /* 送入帧缓冲，不能证明发送成功 */
+    int16_t  request_cmd;           /* 上周期控制回调原始返回值 */
+    float    error_deg;
+    dj_guard_state_t state;         /* 控制回调维护，供下一周期判据和快照 */
+    dj_guard_state_t snapshot;      /* dj_guard_begin 时复制，供首次故障记录 */
+    dj_fault_record_t first;
+} dj_guard_t;
 
 /** 注册配置 */
 typedef struct
@@ -88,6 +159,7 @@ typedef struct
     uint8_t          bus;           /**< 总线号：1 / 2 / 3 */
     uint8_t          id;            /**< 电机 ID：3508/2006 为 1~8，6020 为 1~7 */
     dj_motor_ctrl_fn control;       /**< 控制回调，NULL 表示输出恒 0 */
+    dj_motor_prepare_fn guard_prepare; /**< 保护前上下文准备，可为 NULL */
     void            *ctx;           /**< 控制回调的上下文，可为 NULL */
     /**
      * @brief 超速门限，取实测转速绝对值，单位 rpm；0 = 不启用
@@ -96,6 +168,7 @@ typedef struct
      *        建议取该电机额定转速的 1.2~1.5 倍。
      */
     float            overspeed_rpm;
+    dj_load_e        load;
 } dj_motor_config_t;
 
 /** 电机实例 */
@@ -117,8 +190,11 @@ typedef struct dj_motor_object
      */
     bool             overspeed_lock;
     dj_motor_ctrl_fn control;
+    dj_motor_prepare_fn guard_prepare;
     void            *ctx;           /**< 控制回调上下文 */
     dj_motor_measure_t measure;
+    dj_load_e        load;
+    dj_guard_t       guard;
 } dj_motor_object_t;
 
 /* ---------------------------------- 接口 ---------------------------------- */

@@ -3,7 +3,7 @@
   * @file    cmd_task.c
   * @brief   遥控线程：DBUS 帧转整车指令，1 ms 周期
   *
-  *   流程：解包遥控 -> 按 sw1/sw2 判定模式（失能/小陀螺/行驶）-> 输出底盘速度与各机构请求。
+  *   流程：解包遥控 -> 按 sw1/sw2 判定模式（失能/行驶/自瞄）-> 输出底盘速度与各机构请求。
   *   注意：超过 CMD_RC_TIMEOUT_MS 未收到有效帧时按失能处理。
   ******************************************************************************
   */
@@ -29,7 +29,7 @@ volatile cmd_diag_t    g_cmd_diag;
 
 static task_stat_t    s_stat;
 static rc_dbus_obj_t  s_rc;             /* 最新一帧遥控输入（已居中） */
-static uint32_t       s_rc_tick;        /* 最近一帧时基 */
+static volatile uint32_t s_rc_tick;        /* 最近一帧时基 */
 static uint32_t       s_last_heartbeat; /* 已处理的遥控帧计数 */
 static volatile uint8_t s_rc_online = 0U;   /* 1 = 遥控帧未超时 */
 static cmd_mode_e     s_mode = CMD_MODE_RELAX;
@@ -139,12 +139,13 @@ static void cmd_rc_apply(void)
 static volatile uint8_t s_rod_armed = 0U;      /* 1 = ch4 已回中，允许丝杆响应 */
 
 /**
- * @brief sw2 下档进入对接层，其余档位退出
- * @note  进层后先要求 ch4 回中，避免接管瞬间丝杆抽动
+ * @brief sw2 下档且 sw1 非下档进入对接层，其余档位退出
+ * @note  sw1 下档复用为自瞄与摩擦轮确认，进层后先要求 ch4 回中，避免接管瞬间丝杆抽动
  */
 static void cmd_aux_apply(uint8_t rc_online)
 {
-    uint8_t layer = ((rc_online != 0U) && (s_rc.sw2 == RC_DN)) ? 1U : 0U;
+    uint8_t layer = ((rc_online != 0U) && (s_rc.sw2 == RC_DN) &&
+                     (s_rc.sw1 != RC_DN)) ? 1U : 0U;
 
     if (layer != s_aux_layer)
     {
@@ -171,14 +172,15 @@ static void cmd_supercap_apply(uint8_t rc_online)
 static volatile uint8_t s_friction_req = 0U;   /* 1 = 请求启动摩擦轮 */
 
 /**
- * @brief 摩擦轮启动请求：sw1 上拨启动，且 sw2 不能在上档
- * @note  sw2 上档为整车失能档，摩擦轮需与其他机构一同停用。
+ * @brief 摩擦轮启动请求：sw1 上档，或 sw1 下档且 sw2 下档，且 sw2 不在上档
+ * @note  sw1 下档 + sw2 下档为自瞄确认开启摩擦轮的组合键；sw2 上档为整车失能档
  */
 static void cmd_friction_apply(uint8_t rc_online)
 {
-    s_friction_req = ((rc_online != 0U) &&
-                      (s_rc.sw1 == RC_UP) &&
-                      (s_rc.sw2 != RC_UP)) ? 1U : 0U;
+    uint8_t req = ((s_rc.sw1 == RC_UP) ||
+                   ((s_rc.sw1 == RC_DN) && (s_rc.sw2 == RC_DN))) ? 1U : 0U;
+
+    s_friction_req = ((rc_online != 0U) && (s_rc.sw2 != RC_UP) && (req != 0U)) ? 1U : 0U;
 }
 #endif
 
@@ -186,14 +188,22 @@ static void cmd_friction_apply(uint8_t rc_online)
 static volatile uint8_t s_gimbal_req = 0U;     /* 1 = 请求云台锁头 */
 
 /**
- * @brief sw1 上/下拨为云台锁头，中档取消锁头
- * @note  锁头时下板 yaw 不出力，靠机械摩擦保持方位；中档按上板 IMU 的绝对方位保持
+ * @brief sw1 上/下拨为云台锁头请求，中档取消锁头
+ * @note  锁头与中档均由上板 IMU yaw 角度外环保持目标方位
  */
 static void cmd_gimbal_apply(uint8_t rc_online)
 {
     s_gimbal_req = ((rc_online != 0U) && (s_rc.sw1 != RC_MI)) ? 1U : 0U;
 }
 #endif
+
+static volatile uint8_t s_auto_aim_req = 0U;   /* 1 = 自瞄接管（sw1 下档，sw2 非上档） */
+
+static void cmd_auto_aim_apply(uint8_t rc_online)
+{
+    s_auto_aim_req = ((rc_online != 0U) && (s_rc.sw1 == RC_DN) &&
+                      (s_rc.sw2 != RC_UP)) ? 1U : 0U;
+}
 
 /* ---------------------- 重取 yaw 方位基准的拨杆手势 ---------------------- */
 
@@ -261,7 +271,7 @@ static void cmd_pitch_apply(uint8_t rc_online)
 /**
  * @brief 底盘模式判定
  *
- * sw2 上档 = 失能，中/下档 = 开环行驶；sw1 下档 = 小陀螺。
+ * sw2 上档 = 失能，中/下档 = 正常行驶；小陀螺模式已停用，sw1 下档进入自瞄。
  */
 static cmd_mode_e cmd_mode_from_sw(uint8_t rc_online)
 {
@@ -273,10 +283,6 @@ static cmd_mode_e cmd_mode_from_sw(uint8_t rc_online)
     if (s_rc.sw2 == RC_UP)
     {
         return CMD_MODE_RELAX;
-    }
-    if (s_rc.sw1 == RC_DN)
-    {
-        return CMD_MODE_SPIN;
     }
     return CMD_MODE_RC;
 }
@@ -326,6 +332,11 @@ uint8_t cmd_get_gimbal_request(void)
 #else
     return 1U;
 #endif
+}
+
+uint8_t cmd_get_auto_aim_request(void)
+{
+    return s_auto_aim_req;
 }
 
 uint8_t cmd_get_pitch_request(void)
@@ -411,7 +422,7 @@ float cmd_get_yaw_manual_dps(void)
 
 uint8_t cmd_rc_online(void)
 {
-    return s_rc_online;
+    return s_rc_online && ((uint32_t)(HAL_GetTick() - s_rc_tick) < CMD_RC_TIMEOUT_MS);
 }
 
 void cmd_get_chassis(cmd_chassis_t *out)
@@ -465,6 +476,7 @@ void StartCmdTask(void const *argument)
 {
     uint32_t last_print = 0U;
     uint8_t  last_online = 0U;
+    uint8_t  rc_seen = 0U;
 
     (void)argument;
 
@@ -480,7 +492,7 @@ void StartCmdTask(void const *argument)
     s_mode = CMD_MODE_RELAX;
     s_vx = s_vy = s_vw = 0.0f;
 
-    log_printf("[CMD] up: sw2 UP=RELAX, sw1 DN=SPIN\r\n");
+    log_printf("[CMD] up: sw2 UP=RELAX, sw1 DN=AUTO_AIM\r\n");
 
     for (;;)
     {
@@ -501,6 +513,7 @@ void StartCmdTask(void const *argument)
 
             s_last_heartbeat = heartbeat;
             s_rc_tick = now;
+            rc_seen = 1U;
 
             g_cmd_diag.rc_frames = heartbeat;
             g_cmd_diag.sw1 = s_rc.sw1;
@@ -508,7 +521,7 @@ void StartCmdTask(void const *argument)
         }
 
         /* 遥控在线判定 */
-        rc_online = ((uint32_t)(now - s_rc_tick) < CMD_RC_TIMEOUT_MS) ? 1U : 0U;
+        rc_online = rc_seen && ((uint32_t)(now - s_rc_tick) < CMD_RC_TIMEOUT_MS);
         s_rc_online = rc_online;
 
         if ((rc_online == 0U) && (last_online != 0U))
@@ -544,6 +557,7 @@ void StartCmdTask(void const *argument)
     #if ENABLE_PITCH_BY_WHEEL
     cmd_pitch_apply(rc_online);
 #endif
+    cmd_auto_aim_apply(rc_online);
 
         /* 诊断 */
         g_cmd_diag.loop_cnt = s_stat.loop_cnt;

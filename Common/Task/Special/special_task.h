@@ -20,7 +20,6 @@ typedef enum
     ROD_STATE_STOP = 0,     /**< 停止，保持当前位置 */
     ROD_STATE_FWD,          /**< 伸出 */
     ROD_STATE_BACK,         /**< 收回 */
-    ROD_STATE_LIMIT,        /**< 到达软限位 */
     ROD_STATE_FAULT,        /**< 堵转或两电机不同步 */
 } rod_state_e;
 
@@ -34,7 +33,7 @@ typedef struct
     int16_t     out_master;     /**< 主电机电流 */
     int16_t     out_slave;      /**< 从电机电流 */
     uint8_t     online_mask;    /**< bit0 主，bit1 从 */
-    uint8_t     fault;          /**< bit0 堵转，bit1 不同步 */
+    uint8_t     fault;          /**< bit0 堵转，bit1 不同步，bit2 反馈缺失或驱动保护 */
 } special_diag_t;
 
 extern volatile special_diag_t g_special_diag;

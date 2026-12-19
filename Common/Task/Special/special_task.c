@@ -1,7 +1,7 @@
 /**
   ******************************************************************************
   * @file    special_task.c
-  * @brief   特殊机构线程：两个 M2006 同步驱动丝杆前后，20 ms 周期；行程软限位需标定
+  * @brief   特殊机构线程：两个 M2006 同步驱动丝杆前后，20 ms 周期
   ******************************************************************************
   */
 
@@ -89,8 +89,7 @@ static int16_t rod_ctrl_cb(const dj_motor_measure_t *m, void *ctx)
         r->act_rpm = 0.0f;
         r->out     = 0;
 
-        /* 从机电流取自 s_logic_out，仅主机回调刷新。主机掉线时必须清零，
-         * 否则从机会沿用掉线前的电流指令持续出力。 */
+        /* 两机各自闭环。主机失效时同步清除其堵转判据使用的输出。 */
         if (r == &s_rod[ROD_MASTER])
         {
             s_logic_out = 0.0f;
@@ -184,6 +183,7 @@ static void rod_motor_init(void)
 
         memset(&mcfg, 0, sizeof(mcfg));
         mcfg.type    = DJ_MOTOR_M2006;
+        mcfg.load    = DJ_LOAD_ROD;
         mcfg.bus     = ROD_CAN_BUS;
         mcfg.id      = s_ids[i];
         mcfg.control       = rod_ctrl_cb;
@@ -227,9 +227,9 @@ void StartSpecialTask(void const *argument)
 #if ENABLE_SPECIAL_ROD
     rod_motor_init();
 
-    log_printf("[ROD] up: can%u id%u/%u max=%.0frpm limit=%.0fdeg\r\n",
+    log_printf("[ROD] up: can%u id%u/%u max=%.0frpm limit=OFF\r\n",
                ROD_CAN_BUS, ROD_ID_MASTER, ROD_ID_SLAVE,
-               (double)ROD_MAX_OUT_RPM, (double)ROD_LIMIT_DEG);
+               (double)ROD_MAX_OUT_RPM);
 #else
     log_printf("[ROD] disabled by ENABLE_SPECIAL_ROD\r\n");
 #endif
@@ -252,11 +252,17 @@ void StartSpecialTask(void const *argument)
             cmd = 0;
         }
 
-        /* 任一电机离线立即收令：掉线期间反馈不可信，
-         * 速度环会按 0 转速持续加大输出 */
-        if ((s_rod[ROD_MASTER].motor == NULL) || (s_rod[ROD_SLAVE].motor == NULL)
-            || (s_rod[ROD_MASTER].motor->measure.online == 0U)
-            || (s_rod[ROD_SLAVE].motor->measure.online == 0U))
+        /* 共用保护层负责同周期断流。任务层同步撤销斜坡目标并上报状态。 */
+        uint8_t drive_fault = 0U;
+        for (i = 0; i < ROD_MOTOR_NUM; ++i)
+        {
+            const dj_motor_object_t *motor = s_rod[i].motor;
+            if (!motor || !motor->measure.online || motor->guard.active)
+                drive_fault |= 0x04U;
+            if (motor && (motor->guard.latched & DJ_FAULT_STALL))
+                drive_fault |= 0x01U;
+        }
+        if (drive_fault)
         {
             cmd              = 0;
             s_target_out_rpm = 0.0f;
@@ -269,34 +275,6 @@ void StartSpecialTask(void const *argument)
         }
 
         rod_deg = s_rod[ROD_MASTER].total_deg / ROD_GEAR_RATIO;
-
-        /* 软限位：接近端部按剩余行程减速，到端部禁止继续同向 */
-        if (target > 0.0f)
-        {
-            float room = ROD_LIMIT_DEG - rod_deg;
-
-            if (room <= 0.0f)
-            {
-                target = 0.0f;
-            }
-            else if (room < ROD_LIMIT_SLOW_DEG)
-            {
-                target *= room / ROD_LIMIT_SLOW_DEG;
-            }
-        }
-        else if (target < 0.0f)
-        {
-            float room = ROD_LIMIT_DEG + rod_deg;
-
-            if (room <= 0.0f)
-            {
-                target = 0.0f;
-            }
-            else if (room < ROD_LIMIT_SLOW_DEG)
-            {
-                target *= room / ROD_LIMIT_SLOW_DEG;
-            }
-        }
 
         if (s_fault != 0U)
         {
@@ -352,7 +330,7 @@ void StartSpecialTask(void const *argument)
             s_stall_t0 = 0U;
         }
 
-        /* sw2 上档复位故障与角度基准 */
+        /* sw2 上档只复位本任务的判据与角度基准，不清驱动层锁存。 */
         if (cmd_get_pitch_request() == 0U)
         {
             s_fault      = 0U;
@@ -360,13 +338,9 @@ void StartSpecialTask(void const *argument)
             s_stall_t0   = 0U;
         }
 
-        if (s_fault != 0U)
+        if (s_fault || drive_fault)
         {
             state = ROD_STATE_FAULT;
-        }
-        else if ((rod_deg >= ROD_LIMIT_DEG) || (rod_deg <= -ROD_LIMIT_DEG))
-        {
-            state = ROD_STATE_LIMIT;
         }
         else if (s_target_out_rpm > 1.0f)
         {
@@ -384,7 +358,7 @@ void StartSpecialTask(void const *argument)
         g_special_diag.rod_deg     = rod_deg;
         g_special_diag.out_master  = s_rod[ROD_MASTER].out;
         g_special_diag.out_slave   = s_rod[ROD_SLAVE].out;
-        g_special_diag.fault       = s_fault;
+        g_special_diag.fault       = s_fault | drive_fault;
         g_special_diag.online_mask = 0U;
 
         for (i = 0; i < ROD_MOTOR_NUM; i++)
@@ -403,7 +377,7 @@ void StartSpecialTask(void const *argument)
                        (unsigned)state, (double)s_target_out_rpm,
                        (double)g_special_diag.act_rpm, (double)rod_deg,
                        (int)g_special_diag.out_master, (int)g_special_diag.out_slave,
-                       (unsigned)g_special_diag.online_mask, (unsigned)s_fault);
+                       (unsigned)g_special_diag.online_mask, (unsigned)g_special_diag.fault);
         }
 #endif
 

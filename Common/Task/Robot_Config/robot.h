@@ -105,16 +105,18 @@ typedef struct
 #define CHS_BENCH_START_DELAY_MS    5000U
 
 /* -------------------------------- 云台参数 -------------------------------- */
-/* 云台反馈源：1 = 陀螺仪角度/角速度（锁头、抗底盘扰动），0 = 电机编码器。
- * 云台尚未安装 IMU，暂用编码器；装好后改回 1 即可恢复锁头。 */
-#define GIM_USE_IMU_FEEDBACK        0
+/* 云台角度反馈源：1 = 使用上板 IMU 的 yaw/pitch；pitch 速度内环使用编码器转速。
+ * IMU 无效时角度闭环停止出力。 */
+#define GIM_USE_IMU_FEEDBACK        1
+/* 机械中位对应的上板 IMU pitch 读数（°），装好 IMU 后标定 */
+#define GIM_PITCH_IMU_ZERO_DEG      1.6433f
 
 #define GIM_YAW_BUS                 CAN_YAW
 #define GIM_YAW_ID                  3U          /* GM6020 直驱，反馈帧 0x207 */
 #define GIM_PITCH_BUS               CAN_PITCH
 #define GIM_PITCH_ID                5U          /* M3508 经 C620，反馈帧 0x205 */
-/* M3508 直驱云台俯仰轴，无减速箱，转子即输出轴 */
-#define GIM_PITCH_GEAR_RATIO        1.0f
+/* M3508 直驱丝杆，丝杆带动俯仰轴：实测俯仰 1° 对应转子约 421° */
+#define GIM_PITCH_GEAR_RATIO        421.0f
 
 /* 固定中位：0 = 上电取第一帧反馈作为中位；1 = 使用下面的常量。
  * 注意本开关是两轴共用的，打开会同时影响 pitch，切换前需一并标定 pitch。 */
@@ -129,6 +131,7 @@ typedef struct
 #define YAW_CENTER_SETTLE_MS        800U    /* 静止持续时间 */
 #define YAW_CENTER_GYRO_MAX_DPS     20.0f   /* 判定静止的角速度门限，°/s */
 #define YAW_CENTER_JUMP_DEG         180.0f  /* 单帧跳变超过此值视为 EKF 复位 */
+#define GIM_IMU_RECOVER_CAPTURE_MS  250U    /* IMU 短暂失效恢复后不重取目标，连续失效超过此时长才重取 */
 
 /* sw2 快速上-下拨两次重取 yaw 基准：两次上跳沿的最大间隔 */
 #define CMD_YAW_RECENTER_GAP_MS     800U
@@ -141,9 +144,8 @@ typedef struct
  * 必须与 GIM_YAW_SIGN 分开：后者作用于下板速度环，反向后内环失稳。 */
 #define GIM_YAW_HEADING_SIGN        (-1.0f)
 
-#define GIM_PITCH_MIN_DEG           (-35.0f)
-#define GIM_PITCH_MAX_DEG           (25.0f)
-#define GIM_YAW_TARGET_LIMIT        170.0f
+#define GIM_PITCH_MIN_DEG           (-13.0f)   /* 俯角软限位，机械设计最大俯角 -15° */
+#define GIM_PITCH_MAX_DEG           (23.0f)    /* 仰角软限位，机械设计最大仰角 +25° */
 
 #define GIM_HOME_TIME_MS            1500U
 #define GIM_HOME_RATE_DPS           90.0f
@@ -151,36 +153,43 @@ typedef struct
 #define GIM_ECD_PER_DEG             (8192.0f / 360.0f)
 
 /* yaw 串级参数 */
-#define YAW_ANGLE_KP                8.0f
+#define YAW_ANGLE_KP                26.0f
+#define YAW_ANGLE_KD                1.5f        /* 角速度阻尼，抑制内外环延迟引起的过冲振荡 */
 #define YAW_ANGLE_MAX               250.0f      /* 外环输出上限，°/s */
-/* 速度环刚度。外环在上板、内环在下板，跨板延迟限制可用增益，
- * 继续提高会自激。要提升刚度需先缩短延迟。
- * 手动满偏减半后，KP 翻倍使静止起步 P = KP × ref_rpm 保持不变。 */
-#define YAW_SPEED_KP                440.0f
-#define YAW_SPEED_KI                12.0f
-/* 速度反馈低通系数（1 kHz 下 τ≈1/α 毫秒），抑制编码器量化噪声被 KP 放大 */
+/* 速度环刚度。外环在上板、内环在下板，跨板延迟限制可用增益。 */
+#define YAW_SPEED_KP                600.0f
+/* 积分时间常数 TI = KP/KI = 0.2 s；小速度误差下建立保持力矩，消除静摩擦残留角度误差 */
+#define YAW_SPEED_KI                3000.0f
+/* 速度反馈低通系数（1 kHz 下 τ≈1/α 毫秒），抑制上板 IMU 角速度噪声被 KP 放大 */
 #define YAW_SPEED_LPF_ALPHA         0.15f
-#define YAW_SPEED_ILIM              8000.0f
+#define YAW_SPEED_ILIM              18000.0f    /* 不低于保持输出上限，否则静止时总力矩提前封顶，静摩擦区残留角度偏差 */
 #define YAW_MAX_VOLT                20000.0f    /* 速度环 PID 自身限幅，GM6020 满量程 ±25000 */
-/* yaw 力矩天花板。速度由外环 YAW_ANGLE_MAX 决定，这里只限制最大出力；
- * 稳态输出远低于该值，抬高它不增加可用力矩，只增加发热。 */
-#define GIM_YAW_HOLD_MAX_OUT        8000.0f
-#define GIM_YAW_MANUAL_MAX_OUT      12000.0f
+/* yaw 力矩天花板。静止保持出力约 3000，上限决定顶推时的最大保持力矩。 */
+#define GIM_YAW_HOLD_MAX_OUT        16000.0f
+#define GIM_YAW_MANUAL_MAX_OUT      16000.0f
 
-/* pitch 速度环：M3508 直驱，转子转速闭环，输出电流 ±16384。
- * 拨轮直接给目标角速度，回中即停，不依赖角度反馈。
- * 直驱时 30°/s 仅对应 5 rpm，误差量级很小，增益需远高于带减速箱的场合。 */
-#define PITCH_ANGLE_KP              10.0f       /* 速度模式下不使用，保留供以后扩展 */
-#define PITCH_ANGLE_MAX             200.0f
-#define PITCH_SPEED_KP              800.0f
-#define PITCH_SPEED_KI              50.0f
+/* pitch 速度内环：M3508 直驱丝杆，编码器转子转速闭环，输出电流 ±16384。
+ * 角度外环由 IMU 闭合，外环输出 °/s 按传动比换算到转子 rpm。
+ * 421:1 下 PITCH_OVERSPEED_RPM=1500 对应俯仰约 21°/s，外环上限留余量。 */
+#define PITCH_ANGLE_KP              10.0f
+#define PITCH_ANGLE_MAX             15.0f
+#define PITCH_REF_ACC_DPS2          500.0f      /* 俯仰速度参考加速度限幅，°/s²；高于目标轨迹加速度，避免二次限加速造成制动滞后 */
+/* pitch 目标轨迹缓冲：按梯形速度规划跟随目标命令，避免目标跳变直接给到外环 */
+#define PITCH_TARGET_MAX_DPS        10.0f
+#define PITCH_TARGET_ACC_DPS2       100.0f      /* 俯仰目标轨迹加速度限幅，°/s² */
+#define PITCH_SPEED_KP              6.0f
+#define PITCH_SPEED_KI              2.0f
 #define PITCH_SPEED_ILIM            8000.0f
 #define PITCH_MAX_OUT               16384.0f     /* 3508 电流量程 */
+/* 速度反馈一阶低通系数（1 kHz 调用）：rpm_lpf += alpha * (rpm - rpm_lpf)，
+ * 抑制编码器转速量化噪声被 KP 放大，时间常数约 1/(alpha*1000) s */
+#define PITCH_SPEED_LPF_ALPHA       0.15f
 #define PITCH_GRAVITY_FF            0.0f
 
-/* 拨轮控制 pitch 角速度：满偏对应的输出轴角速度。
- * DR16 拨轮实测输出 -660~660，与摇杆同量程。 */
-#define PITCH_WHEEL_MAX_DPS         30.0f
+/* 拨轮积分 pitch 目标角：满偏对应的目标角变化速率（°/s）。
+ * DR16 拨轮实测输出 -660~660，与摇杆同量程。
+ * 取 3°/s 贴合旧开环 200 rpm 转子对应的俯仰速率（约 2.85°/s）。 */
+#define PITCH_WHEEL_MAX_DPS         3.0f
 #define PITCH_WHEEL_RAW_MAX         660.0f
 #define PITCH_WHEEL_DEADBAND        60      /* 拨轮回中抖动可达数十，死区取大一些 */
 
@@ -224,12 +233,11 @@ typedef struct
 #define CMD_RC_ACC_W                0.005f      /* rad/s per ms */
 
 /* -------------------------------- 对接层参数 ------------------------------ */
-/* sw2 下档：底盘降速平移，左摇杆改控丝杆（竖直）与 yaw（水平） */
+/* sw2 下档且 sw1 非下档：底盘降速平移，左摇杆改控丝杆（竖直）与 yaw（水平） */
 #define CMD_AUX_MAX_VX              1000.0f     /* 对接层前后限速 mm/s */
 #define CMD_AUX_MAX_VY              1000.0f     /* 对接层左右限速 mm/s */
-/* yaw 手动满偏角速度，取外环 YAW_ANGLE_MAX 的一半，便于低速精细对接。
- * 取值过低时电机端转速过低，肉眼难以分辨。 */
-#define CMD_AUX_YAW_MAX_DPS         125.0f
+/* yaw 手动满偏角速度，取旧速度环实车满偏约 70 °/s 的手感。 */
+#define CMD_AUX_YAW_MAX_DPS         70.0f
 #define CMD_AUX_YAW_DEADBAND        40          /* yaw 手动死区 */
 #define CMD_AUX_ROD_DEADBAND        60          /* 丝杆死区 */
 
@@ -273,17 +281,17 @@ typedef struct
 
 /* EKF 参数，与 hero 工程一致 */
 #define INS_EKF_Q1                  10.0f       /* 四元数过程噪声 */
-#define INS_EKF_Q2                  0.001f      /* 零偏过程噪声 */
+#define INS_EKF_Q2                  0.1f        /* 零偏过程噪声，跟踪温度引起的零偏变化 */
 #define INS_EKF_R                   1000000.0f  /* 加速度量测噪声 */
 #define INS_EKF_LAMBDA              1.0f        /* 渐消因子 */
 #define INS_EKF_ACC_LPF             0.0f        /* 加速度低通时间常数，秒 */
 
 /* IMU 加热丝：TIM3_CH4 (PB1)，目标温度为 BMI088 的最佳工作点 */
 #define IMU_HEAT_TARGET_C           40.0f       /* 目标温度 ℃ */
-#define IMU_HEAT_HYST_C             0.5f        /* 滞环宽度 ℃ */
-#define IMU_HEAT_KP                 20.0f       /* 误差 1℃ 对应 20% 占空比 */
-#define IMU_HEAT_KI                 2.0f
-#define IMU_HEAT_DUTY_MAX           60.0f       /* 占空比上限 %，限制发热功率 */
+#define IMU_HEAT_HYST_C             0.5f        /* 超过目标温度该值后停止加热，℃ */
+#define IMU_HEAT_KP                 0.5f        /* 误差 1℃ 对应 0.5% 占空比 */
+#define IMU_HEAT_KI                 0.05f       /* 积分增益 %/(℃·s) */
+#define IMU_HEAT_DUTY_MAX           3.0f        /* 占空比上限 %，限制发热功率 */
 #define IMU_HEAT_DT_S               0.1f       /* 调用周期，秒 */
 #define IMU_HEAT_VALID_MIN_C        5.0f        /* 低于此温度视为读数无效 */
 #define IMU_HEAT_PERIOD_MS          100U        /* 温控更新周期 */
@@ -304,6 +312,12 @@ typedef struct
 #define TRANS_PITCH_LIMIT_DEG           60.0f
 #define TRANS_YAW_ACC_LPF_ALPHA         0.2f
 
+/* 视觉自瞄控制参数 */
+#define VISION_YAW_MAX_DPS              250.0f   /* 视觉 yaw 参考角速度限幅 */
+#define VISION_YAW_VEL_FF_GAIN          1.0f     /* 0x22 yaw 角速度前馈增益 */
+#define VISION_YAW_ACC_FF_GAIN_S        0.0f     /* 0x22 yaw 角加速度前馈等效超前时间，0 = 暂不使用 */
+#define VISION_YAW_TARGET_JUMP_DEG      300.0f   /* 单帧目标与当前反馈偏差上限 */
+
 /* ------------------------------ 特殊机构参数 ------------------------------ */
 #define SPECIAL_PERIOD_MS           20U
 /* CAN2 上两个 M2006 + C610：拨码 ID4/ID3，走 0x200 帧槽 3/2，反馈 0x204/0x203。
@@ -319,15 +333,12 @@ typedef struct
 #define ROD_SIGN_SLAVE              (+1.0f)
 /* 遥控满偏对应的输出轴转速，正为伸出 */
 #define ROD_CMD_MAX                 660.0f
-#define ROD_MAX_OUT_RPM             120.0f      /* 调试值，确认方向后再放开 */
+#define ROD_MAX_OUT_RPM             240.0f
 /* 速度环：输入转子 rpm，输出电流 */
 #define ROD_SPEED_KP                8.0f        /* 调试值，先保证不发散 */
 #define ROD_SPEED_KI                0.0f
 #define ROD_SPEED_ILIM              6000.0f
 #define ROD_CURRENT_MAX             10000.0f
-/* 软限位：输出轴累计角度，按实际行程标定 */
-#define ROD_LIMIT_DEG               18000.0f
-#define ROD_LIMIT_SLOW_DEG          3000.0f
 /* 两电机角度差保护：先标定联动方向再打开，阈值按实测放宽 */
 #define ROD_ANGLE_DIFF_ENABLE       0
 #define ROD_ANGLE_DIFF_MAX          30.0f
@@ -348,10 +359,26 @@ typedef struct
 #define PITCH_OVERSPEED_RPM         1500.0f     /* M3508 空载 9400，实测约 240 */
 #define FRIC_OVERSPEED_RPM             0.0f     /* 关闭：指令 8640 已达空载 9400 的 92% */
 #define TRIGGER_OVERSPEED_RPM       9085.0f     /* 拨弹 M3508 额定转速（手册 9085） */
-#define ROD_OVERSPEED_RPM           8640.0f     /* M2006 空载 18000（500×36），指令 4320 */
+#define ROD_OVERSPEED_RPM           12960.0f     /* M2006 空载 18000（500×36），满杆指令 8640，取 1.5 倍 */
+
+/* 新增低速持续受力保护初值，需在无载台架核对原始反馈量程。
+ * 轮、pitch 用 C620 反馈原始值，yaw 用电压指令和转速，不按安培解释。 */
+#define WHEEL_STALL_RAW            12000
+#define WHEEL_STALL_RPM             30.0f
+#define PITCH_STALL_RAW             3000
+#define PITCH_STALL_RPM              5.0f
+#define YAW_STALL_RPM                3.0f
+#define YAW_SAT_RECOVER_OUT        7000.0f
+#define DRIVE_STALL_MS              1000U
+
+/* pitch 编码器相对中位限位减速区（预留）；限位基准为 center_ecd。
+ * GIM_USE_FIXED_CENTER=0 时 center_ecd 取上电首帧，不是固定机械零位。 */
+#define PITCH_TRAVEL_SLOW_DEG        5.0f
 
 /* -------------------------------- 发射参数 -------------------------------- */
 #define SHOOT_PERIOD_MS             100U
+/* ShootTask 状态刷新超时，超时后摩擦轮状态按 UNKNOWN 拒动 */
+#define SHOOT_STATE_TIMEOUT_MS      300U
 
 /* 摩擦轮：CAN1 上三个 M3508，ID1~ID3，按输出轴转速闭环。
  * 反馈为转子转速，除以减速比得到输出轴转速。 */
@@ -363,10 +390,9 @@ typedef struct
 #define FRIC_ID_3                   3U
 
 /* 安装方向修正：同时作用于转速反馈和电流输出。
- * 三个摩擦轮按左右对称安装，右轮与中轮反装取 -1。
- * 实际转向以台架观察为准，与出弹方向不符时改对应符号。 */
+ * 三个轮按实际安装方向取符号，当前 1、2 号取 -1，3 号取 +1。 */
 #define FRIC_DIR_1                  (-1.0f)
-#define FRIC_DIR_2                  (+1.0f)
+#define FRIC_DIR_2                  (-1.0f)
 #define FRIC_DIR_3                  (+1.0f)
 
 /* 转子 8600 rpm 对应输出轴约 448 rpm */
@@ -381,6 +407,9 @@ typedef struct
 /* 有目标时的最小输出幅值，低于此值轮子启不动 */
 #define FRIC_SPEED_MIN_OUT          500.0f
 #define FRIC_SPEED_STATIC_RPM       20.0f
+/* 发射许可用的摩擦轮就绪判据，初值需按实车转速环跟踪误差核对 */
+#define FRIC_READY_MIN_OUT_RPM      100.0f
+#define FRIC_READY_TOL_OUT_RPM       30.0f
 
 /* 台架：sw1 上拨后三个轮定速转动，用于确认转向和转速 */
 #define FRIC_BENCH_OUT_RPM          300.0f
@@ -394,8 +423,7 @@ typedef struct
 #define TRIGGER_BUS                 CAN_TRIGGER
 #define TRIGGER_ID                  1U
 #define TRIGGER_GEAR_RATIO          (3591.0f / 187.0f)
-/* 拨弹盘转向修正：目标角与反馈同在物理域，符号只作用于最终电流输出。
- * 取 +1 为原始方向，取 -1 表示正电流驱动拨弹盘反转。 */
+/* 拨盘方向符号同时用于转子角、转速反馈和最终电流指令。 */
 #define TRIGGER_FORWARD_SIGN        (+1.0f)
 
 /* 单发拨弹盘的机械转角，换算到电机轴需乘减速比 */
@@ -420,15 +448,14 @@ typedef struct
 #define TRIGGER_REVERSE_MIN_RPM     20.0f
 
 /* -------------------------------- 发射保护 -------------------------------- */
-/* 温度降额：超过 DERATE 线性压到 DERATE_MIN，达到 CUTOFF 停机，回落到 RECOVER 以下恢复 */
+/* 双板共用温度上限。达到 CUTOFF 锁存，RECOVER 仅供旧单板分支 */
 #define SHOOT_TEMP_DERATE_C         70
 #define SHOOT_TEMP_CUTOFF_C         85
 #define SHOOT_TEMP_RECOVER_C        65
 #define SHOOT_TEMP_DERATE_MIN       0.3f
 
-/* 拨盘堵转：目标角度追不上、转速接近零、电流高于待机，三点同时满足才判定。
- * 带弹起转会先顶满电流再起转速，转速阈值必须低于起转段实测值（约 58 rpm），
- * 时间窗也要覆盖起转加速段，避免正常击发被误判 */
+/* 拨盘动作阶段低速且反馈电流持续偏高判堵转；保位阶段另记保位持续受力。
+ * 电流使用 CAN 反馈原始值，转速是电机轴 rpm，时间单位为 ms。 */
 #define TRIGGER_STALL_CURRENT       700.0f
 #define TRIGGER_STALL_RPM           30.0f
 #define TRIGGER_STALL_MS            1000U
@@ -439,22 +466,22 @@ typedef struct
 #define FRIC_STALL_RPM              800.0f
 #define FRIC_STALL_MS               500U
 
-/* 起转与换向屏蔽，避免瞬态误判 */
+/* 旧单板分支的起转与换向屏蔽 */
 #define SHOOT_STALL_BLANK_MS        200U
-/* 卡弹自动退弹：堵转后反转该时长，按手动操作经验取 0.5 s；
- * 长时间反转会卡死弹链，超过重试次数后锁定等人工处理 */
+/* 以下四项仅供旧单板 ENABLE_TRIGGER 分支。当前下板锁存故障，不自动重试。 */
 #define TRIGGER_RETRACT_MS          500U
 #define TRIGGER_RETRY_WINDOW_MS     5000U
 #define TRIGGER_RETRY_MAX           3U
-/* 故障后松杆保持 STOP 该时长才清除 */
+/* 旧单板逻辑的恢复等待时间 */
 #define SHOOT_FAULT_RECOVER_MS      2000U
-/* 拨盘到位判据，用于发射许可 */
+/* 下板位置到位指示，不是动作完成或授权位 */
 #define TRIGGER_READY_DEG           5.0f
-/* 堵转判据的位置门限。角度环为纯 P，带弹保持时稳态误差约 87°（电机轴），
+/* 拨盘堵转判据的位置门限。
+ * 角度环为纯 P，带弹保持时稳态误差约 87°（电机轴），
  * 单发步长 2304°，取 300 与两者都拉开距离 */
 #define TRIGGER_POS_TOL_DEG         300.0f
 
-/* 目标与反馈角度偏差超过该值视为状态异常，重置目标止损。
+/* 目标与反馈角度偏差超过该值视为状态异常，锁存故障并断流。
  * 单发步长为 120°×19.2≈2304°，取 8000° 留出三倍余量。 */
 #define TRIGGER_TARGET_LIMIT_DEG    8000.0f
 

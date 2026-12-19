@@ -104,8 +104,7 @@ static void pack_cmd(const bd_cmd_t *m, uint8_t *out)
     put_i16(&out[12], m->pitch_cdeg);
     put_i16(&out[14], m->rod_cmd);
     out[16] = m->aux_layer;
-    out[17] = 0U;
-    out[18] = 0U;
+    put_i16(&out[17], m->yaw_speed_d10);
 }
 
 static void pack_status(const bd_status_t *m, uint8_t *out)
@@ -211,8 +210,7 @@ static void unpack_cmd(const uint8_t *in, bd_cmd_t *m)
     m->pitch_cdeg   = get_i16(&in[12]);
     m->rod_cmd      = get_i16(&in[14]);
     m->aux_layer    = in[16];
-    m->reserved[0]  = in[17];
-    m->reserved[1]  = in[18];
+    m->yaw_speed_d10 = get_i16(&in[17]);
 }
 
 static void unpack_status(const uint8_t *in, bd_status_t *m)

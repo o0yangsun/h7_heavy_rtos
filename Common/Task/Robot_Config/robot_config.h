@@ -22,7 +22,7 @@
 #define ENABLE_SHOOT_PROTECT            1   /* 发射机构过热降额与堵转监测 */
 #define TRANS_BACKEND_USB               1   /* 1：USB CDC，0：USART10 */
 #define TRANS_RX_ENABLE                 1   /* 解析小电脑下行帧 */
-#define TRANS_GIMBAL_MODE_REPORT        1U  /* 0x23 上报 gimbal_mode */
+#define TRANS_GIMBAL_MODE_REPORT        0U  /* 0x23 gimbal_mode 初始值，运行时由云台任务更新 */
 #define ENABLE_RC_DBUS                  1   /* UART5 接收 DBUS */
 #define ENABLE_RC_DBUS_RX_INVERT        0   /* 0：外部反相，1：MCU 内部反相 */
 #define ENABLE_WIRELESS                 0   /* USART10 接收无线帧，USB 链路下关闭 */
@@ -67,11 +67,13 @@
 
 #define GIMBAL_DEBUG_AXIS               0   /* 0：双轴，1：仅 yaw，2：仅 pitch */
 #define ENABLE_GIMBAL_BENCH             0   /* 台架正弦摆动，调云台时置 1 */
-#define ENABLE_GIMBAL_BY_SW1            1   /* 1 = sw1 上/下为锁头，中档按上板 IMU 的绝对方位保持 */
-#define ENABLE_PITCH_BY_WHEEL           1   /* 1 = sw2 非上档时 pitch 跟随拨轮 */
-#define ENABLE_PITCH_OPENLOOP           1   /* 1 = pitch 开环电流，不使用任何反馈 */
+#define ENABLE_GIMBAL_BY_SW1            1   /* 1 = sw1 上档锁头，下档自瞄，中档相对保持，均由上板 IMU 外环保持 */
+#define ENABLE_PITCH_BY_WHEEL           1   /* 1 = sw2 非上档时 pitch 拨轮积分目标角 */
+#define ENABLE_PITCH_OPENLOOP           0   /* 1 = pitch 走开环电流，仅台架/故障回退，不参与角度与视觉模式 */
 #define ENABLE_FRICTION_BENCH           0   /* 摩擦轮台架：上电延时后定速转动，上车必须为 0 */
-#define ENABLE_FRICTION_BY_SW1          1   /* 1 = sw1 上拨启动摩擦轮，其他档位停止 */
+#define ENABLE_FRICTION_BY_SW1          1   /* 1 = sw1 上档或 sw1 下档且 sw2 下档启动摩擦轮 */
+/* 1 = 拨弹授权要求摩擦轮实际状态 READY；摩擦轮未接入时置 0 */
+#define FIRE_REQUIRE_FRICTION           0
 
 #define ENABLE_MOTOR_BENCH              0
 #define ENABLE_MOTOR_LOOPBACK           0

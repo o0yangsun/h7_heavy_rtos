@@ -21,6 +21,8 @@ typedef struct
 {
     uint8_t  motor_count;       /**< 已注册电机数 */
     uint16_t online_mask;       /**< 按注册顺序，bit0 为第 0 个 */
+    uint16_t fault_mask;        /**< 当前保护状态，含离线及组联锁 */
+    uint16_t latched_mask;      /**< 锁存停机，按注册顺序 */
     uint8_t  reserved;
     uint32_t tick_ms;           /**< 最近一次更新的时基 */
     uint32_t tx_count;          /**< 累计发送帧数 */

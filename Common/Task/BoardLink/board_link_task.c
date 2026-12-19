@@ -140,8 +140,8 @@ static uint8_t fire_allowed(void)
         return 0U;
     }
 
-    /* 上板：摩擦轮堵转或超温 */
-    if (shoot_get_fault() != 0U)
+    /* 上板：摩擦轮堵转或超温。忽略新驱动层在摩擦轮未接入时置的 DRIVE 位 */
+    if ((shoot_get_fault() & (uint8_t)~SHOOT_FAULT_DRIVE) != 0U)
     {
         return 0U;
     }
@@ -231,9 +231,19 @@ static void build_cmd(bd_cmd_t *m)
     m->rod_cmd   = clamp_i16((float)cmd_get_rod_cmd(), 32767.0f);
     m->aux_layer = cmd_get_aux_layer();
 
-    /* 保留字节暂未使用 */
-    m->reserved[0] = 0U;
-    m->reserved[1] = 0U;
+    /* 上板 IMU 实测角速度回传给下板速度内环，替代 GM6020 整数 rpm 反馈 */
+    {
+        float yaw_speed_dps = 0.0f;
+
+        if (gimbal_get_yaw_speed(&yaw_speed_dps) != 0U)
+        {
+            m->yaw_speed_d10 = clamp_i16(yaw_speed_dps * 10.0f, 32767.0f);
+        }
+        else
+        {
+            m->yaw_speed_d10 = 0;
+        }
+    }
 
     /* 开火不看 sw2 档位：整车失能（sw2 上档）时仍可拨弹。
      * 门控见 fire_allowed()：遥控在线 + 上板无故障 + 下板拨盘无故障 + 裁判热量弹量。 */

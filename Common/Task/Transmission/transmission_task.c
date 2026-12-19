@@ -33,7 +33,7 @@ static task_stat_t          s_stat;
 static trans_frame_parser_t s_parser;
 static trans_vision_cmd_t   s_vision;
 static trans_pc_chassis_t   s_pc_chassis;
-/* 视觉联调固定上报 AUTO_AIM；接入云台状态机后改为按模式映射。 */
+/* 0x23 gimbal_mode 初始值，运行时由云台任务按自瞄状态更新。 */
 static volatile uint8_t     s_gimbal_mode = TRANS_GIMBAL_MODE_REPORT;
 
 static trans_yaw_unwrap_t s_yaw_unwrap;
@@ -334,8 +334,7 @@ void StartTransmissionTask(void const *argument)
                     next_tx_23 += TRANS_GIMBAL_FB_PERIOD_MS;
                 } while ((int32_t)(now - next_tx_23) >= 0);
 
-                /* GIM_USE_IMU_FEEDBACK=0 时 fdb 的 yaw/pitch 来自电机编码器，
-                 * 是相对中位角，不是 IMU 绝对角，底盘转动后不保持绝对方位；
+                /* 云台任务发布连续 yaw/pitch（视觉模式使用上板 IMU 坐标），
                  * 云台离线时沿用上次连续角。 */
                 gimbal_get_fdb(&fdb);
 

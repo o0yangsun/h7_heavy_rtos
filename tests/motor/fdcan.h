@@ -1,0 +1,1 @@
+/* No CAN peripheral in the host test. */

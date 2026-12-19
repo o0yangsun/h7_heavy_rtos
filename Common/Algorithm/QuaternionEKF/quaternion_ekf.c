@@ -20,6 +20,8 @@
 #define EKF_BIAS_P_MAX          10000.0f
 #define EKF_P_BIAS_INIT         100.0f
 #define EKF_P_QUAT_INIT         100000.0f
+/* 静止时提高重力方向权重，抑制温漂引起的零偏变化造成倾角暂态 */
+#define EKF_STABLE_R_SCALE      0.1f
 
 static const float s_identity[EKF_N * EKF_N] =
 {
@@ -293,6 +295,7 @@ void quat_ekf_update(const float gyro[3], const float accel[3], float dt)
     float   q_inv_norm;
     float   chi2;
     float   gain_scale = 1.0f;
+    float   r_eff;
     float   dt_bias_limit;
     uint8_t skip_p = 0U;
     uint8_t r;
@@ -380,7 +383,10 @@ void quat_ekf_update(const float gyro[3], const float accel[3], float dt)
     gyro_norm = 1.0f / inv_sqrt(gx * gx + gy * gy + gz * gz);
     acc_norm  = 1.0f / acc_inv_norm;
 
-    s_ekf.stable = ((gyro_norm < 0.3f) && (fabsf(acc_norm - 9.8f) < 0.5f)) ? 1U : 0U;
+    /* 只有在真正静止时才提高重力方向权重；0.05 rad/s≈2.9°/s，
+     * 阈值过宽会把云台正常转动当成静止，卡方检验被放大后误判发散。 */
+    s_ekf.stable = ((gyro_norm < 0.05f) && (fabsf(acc_norm - 9.8f) < 0.5f)) ? 1U : 0U;
+    r_eff = (s_ekf.stable != 0U) ? (s_ekf.r_noise * EKF_STABLE_R_SCALE) : s_ekf.r_noise;
 
     /* 5. 先验估计 x' = F x */
     mat6_mul_vec(F, s_ekf.x, xp);
@@ -497,7 +503,7 @@ void quat_ekf_update(const float gyro[3], const float accel[3], float dt)
             S[r * EKF_M + c] = s;
         }
 
-        S[r * EKF_M + r] += s_ekf.r_noise;
+        S[r * EKF_M + r] += r_eff;
     }
 
     if (mat3_inv(S, Sinv) == 0U)

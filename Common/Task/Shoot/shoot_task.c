@@ -1,10 +1,7 @@
 /**
   ******************************************************************************
   * @file    shoot_task.c
-  * @brief   发射线程：三个摩擦轮速度环与拨弹位置环，100 ms 周期产生目标
-  *
-  *   摩擦轮在 CAN3，拨弹在 CAN2；控制量在 MotorTask 回调中计算。
-  *   注意：摩擦轮与拨盘需显式使能，ch4 上推单发、下推反转。
+  * @brief   双板配置仅在上板管理摩擦轮。下板拨盘由 trigger_drive.c 独占。
   ******************************************************************************
   */
 
@@ -18,6 +15,8 @@
 #include "robot_config.h"
 #include "cmsis_os.h"
 #include "main.h"
+#include "FreeRTOS.h"
+#include "task.h"
 
 #include <string.h>
 #include <math.h>
@@ -69,6 +68,9 @@ static task_stat_t      s_stat;
 
 #if ENABLE_FRICTION && (ENABLE_FRICTION_BY_SW1 || ENABLE_FRICTION_BENCH)
 static volatile uint8_t s_fric_started = 0U;
+#endif
+#if ENABLE_FRICTION
+static volatile uint32_t s_state_ms = 0U;   /* ShootTask 状态刷新时刻 */
 #endif
 
 #if ENABLE_FRICTION && ENABLE_FRICTION_BY_SW1
@@ -135,7 +137,9 @@ void shoot_set_friction_rpm(float out_rpm)
         out_rpm = -FRIC_MAX_OUT_RPM;
     }
 
+    taskENTER_CRITICAL();
     s_ref_out_rpm = out_rpm;
+    taskEXIT_CRITICAL();
 }
 
 float shoot_get_friction_rpm(void)
@@ -147,6 +151,7 @@ void shoot_set_friction_enable(uint8_t enable)
 {
     uint8_t i;
 
+    taskENTER_CRITICAL();
     s_enabled = (enable != 0U) ? 1U : 0U;
 
     for (i = 0; i < FRIC_NUM; i++)
@@ -163,6 +168,9 @@ void shoot_set_friction_enable(uint8_t enable)
         else
         {
             dj_motor_relax(s_fric[i].motor);
+#if ENABLE_SHOOT_PROTECT
+            s_stall_t0_fric[i] = 0U;
+#endif
 
             if (s_fric[i].pid_speed != NULL)
             {
@@ -172,6 +180,7 @@ void shoot_set_friction_enable(uint8_t enable)
             s_fric[i].out = 0;
         }
     }
+    taskEXIT_CRITICAL();
 }
 
 void shoot_set_trigger_mode(shoot_trigger_mode_e mode)
@@ -248,17 +257,115 @@ void shoot_trigger_once(void)
 
 uint8_t shoot_get_fault(void)
 {
+    uint8_t fault = 0U;
+
+    taskENTER_CRITICAL();
 #if ENABLE_SHOOT_PROTECT
-    return s_fault;
+    fault = s_fault;
+#endif
+#if ENABLE_FRICTION
+    for (uint8_t i = 0U; i < FRIC_NUM; ++i)
+    {
+        const dj_motor_object_t *motor = s_fric[i].motor;
+        if (!motor || !s_fric[i].pid_speed || !motor->measure.online)
+        {
+            fault |= SHOOT_FAULT_DRIVE;
+            continue;
+        }
+        uint16_t reason = motor->guard.active;
+        if (reason & DJ_FAULT_TEMP) fault |= SHOOT_FAULT_OVERHEAT;
+        if (reason & DJ_FAULT_STALL) fault |= SHOOT_FAULT_FRIC_STALL;
+        if (reason & ~(DJ_FAULT_TEMP | DJ_FAULT_STALL)) fault |= SHOOT_FAULT_DRIVE;
+    }
+#endif
+    taskEXIT_CRITICAL();
+    return fault;
+}
+
+shoot_fric_state_e shoot_get_friction_state(void)
+{
+#if ENABLE_FRICTION
+    uint8_t           i;
+    uint32_t          now;
+    shoot_fric_state_e state = SHOOT_FRIC_READY;
+    dj_motor_measure_t samples[FRIC_NUM];
+    float             refs[FRIC_NUM];
+
+    taskENTER_CRITICAL();
+    if (s_enabled == 0U)
+    {
+        state = SHOOT_FRIC_OFF;
+    }
+    else
+    {
+        now = HAL_GetTick();
+        if ((uint32_t)(now - s_state_ms) > SHOOT_STATE_TIMEOUT_MS)
+        {
+            state = SHOOT_FRIC_UNKNOWN;
+        }
+        else
+        {
+            for (i = 0U; i < FRIC_NUM; ++i)
+            {
+                const dj_motor_object_t *motor = s_fric[i].motor;
+
+                if ((motor == NULL) || (s_fric[i].pid_speed == NULL))
+                {
+                    state = SHOOT_FRIC_UNKNOWN;
+                    break;
+                }
+                samples[i] = motor->measure;
+                refs[i] = s_fric[i].ref_out_rpm;
+                if (!samples[i].online ||
+                    ((uint32_t)(now - samples[i].last_update_ms) > DJ_MOTOR_OFFLINE_MS))
+                {
+                    state = SHOOT_FRIC_UNKNOWN;
+                    break;
+                }
+            }
+        }
+
+        if ((state == SHOOT_FRIC_READY) && (shoot_get_fault() != 0U))
+        {
+            state = SHOOT_FRIC_FAULT;
+        }
+
+#if ENABLE_FRICTION_BY_SW1
+        if ((state == SHOOT_FRIC_READY) &&
+            ((s_fric_started == 0U) ||
+             ((uint32_t)(now - s_fric_start_ms) < FRIC_SPINUP_MS)))
+        {
+            state = SHOOT_FRIC_STARTING;
+        }
+#endif
+
+        if (state == SHOOT_FRIC_READY)
+        {
+            for (i = 0U; i < FRIC_NUM; ++i)
+            {
+                float ref = refs[i];
+                float act = samples[i].speed_rpm_f * s_fric[i].dir / FRIC_GEAR_RATIO;
+
+                if ((fabsf(ref) < FRIC_READY_MIN_OUT_RPM) ||
+                    (fabsf(act - ref) > FRIC_READY_TOL_OUT_RPM))
+                {
+                    state = SHOOT_FRIC_STARTING;
+                    break;
+                }
+            }
+        }
+    }
+    taskEXIT_CRITICAL();
+    return state;
 #else
-    return 0U;
+    return SHOOT_FRIC_OFF;
 #endif
 }
 
 uint8_t shoot_get_ready(void)
 {
 #if ENABLE_SHOOT_PROTECT
-    if (s_fault != 0U)
+    if (shoot_get_fault() != 0U)
     {
         return 0U;
     }
@@ -298,6 +405,7 @@ static void fric_init(void)
         memset(&mcfg, 0, sizeof(mcfg));
         mcfg.type    = DJ_MOTOR_M3508;
         mcfg.bus     = CAN_FRICTION;
+        mcfg.load    = DJ_LOAD_FRICTION;
         mcfg.id      = s_fric_id[i];
         mcfg.control       = fric_ctrl_cb;
         mcfg.ctx           = &s_fric[i];
@@ -326,13 +434,20 @@ static int16_t fric_ctrl_cb(const dj_motor_measure_t *m, void *ctx)
     if (!m->online)
     {
         pid_clear(w->pid_speed);
+#if ENABLE_SHOOT_PROTECT
+        s_stall_t0_fric[w - s_fric] = 0U;
+#endif
+        taskENTER_CRITICAL();
         w->act_out_rpm = 0.0f;
+        taskEXIT_CRITICAL();
         w->out         = 0;
         return 0;
     }
 
     rotor_rpm     = m->speed_rpm_f * w->dir;
+    taskENTER_CRITICAL();
     w->act_out_rpm = rotor_rpm / FRIC_GEAR_RATIO;
+    taskEXIT_CRITICAL();
 
     if (s_enabled == 0U)
     {
@@ -383,6 +498,7 @@ static int16_t fric_ctrl_cb(const dj_motor_measure_t *m, void *ctx)
             else if ((HAL_GetTick() - s_stall_t0_fric[idx]) >= FRIC_STALL_MS)
             {
                 s_fault |= SHOOT_FAULT_FRIC_STALL;
+                w->motor->guard.latched |= DJ_FAULT_STALL;
             }
         }
         else
@@ -414,10 +530,12 @@ static void fric_set_ref(float out_rpm)
 {
     uint8_t i;
 
+    taskENTER_CRITICAL();
     for (i = 0; i < FRIC_NUM; i++)
     {
         s_fric[i].ref_out_rpm = out_rpm;
     }
+    taskEXIT_CRITICAL();
 }
 
 /** 刷新诊断结构，100ms 调用一次 */
@@ -453,7 +571,9 @@ static void fric_update_diag(void)
 #if ENABLE_SHOOT_PROTECT
     s_fric_temp_max            = tmax;
     g_shoot_diag.fric_temp_max = tmax;
+    g_shoot_diag.fault         = shoot_get_fault();
 #endif
+    g_shoot_diag.fric_state = (uint8_t)shoot_get_friction_state();
 }
 
 #endif /* ENABLE_FRICTION */
@@ -690,6 +810,12 @@ void StartShootTask(void const *argument)
         task_stat_begin(&s_stat, HAL_GetTick());
 
 #if ENABLE_FRICTION
+        taskENTER_CRITICAL();
+        s_state_ms = HAL_GetTick();
+        taskEXIT_CRITICAL();
+#endif
+
+#if ENABLE_FRICTION
 #if ENABLE_FRICTION_BY_SW1
         /* sw1 上拨启动，离开上档立即停止。启动后按 FRIC_SPINUP_MS 线性升速，
          * 目标缓慢爬升，速度环不会给出阶跃电流。 */
@@ -699,8 +825,10 @@ void StartShootTask(void const *argument)
 
             if (s_fric_started == 0U)
             {
+                taskENTER_CRITICAL();
                 s_fric_started  = 1U;
                 s_fric_start_ms = HAL_GetTick();
+                taskEXIT_CRITICAL();
                 shoot_set_friction_enable(1U);
             }
 
@@ -718,7 +846,9 @@ void StartShootTask(void const *argument)
         }
         else if (s_fric_started != 0U)
         {
+            taskENTER_CRITICAL();
             s_fric_started = 0U;
+            taskEXIT_CRITICAL();
             shoot_set_friction_rpm(0.0f);
             shoot_set_friction_enable(0U);
         }

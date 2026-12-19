@@ -15,6 +15,7 @@
 #include "robot_config.h"
 #include "user_lib.h"
 #include "log_uart.h"
+#include "main.h"
 
 #include <math.h>
 #include <string.h>
@@ -26,7 +27,8 @@ typedef struct
     dj_motor_object_t *motor;
     pid_obj_t         *pid_speed;
     volatile float     ref_dps;     /**< 链路下发的目标角速度 */
-    volatile float     act_dps;     /**< 编码器换算的实测角速度 */
+    volatile float     fb_dps;      /**< 上板 IMU 实测角速度，链路下发 */
+    volatile float     act_dps;     /**< 低通后的实测角速度 */
     volatile int16_t   out;
     volatile uint8_t   enabled;
     volatile int16_t   limit;       /**< 当前输出上限，锁头与对接层不同 */
@@ -44,6 +46,7 @@ static int16_t yaw_ctrl_cb(const dj_motor_measure_t *m, void *ctx)
     yaw_drive_t *y = (yaw_drive_t *)ctx;
     float        rpm_meas;
     float        rpm_ref;
+    float        err;
     float        out;
 
     if ((y == NULL) || (m == NULL) || (y->pid_speed == NULL))
@@ -56,27 +59,46 @@ static int16_t yaw_ctrl_cb(const dj_motor_measure_t *m, void *ctx)
         pid_clear(y->pid_speed);
         y->out     = 0;
         y->rpm_lpf = 0.0f;
+        y->act_dps = 0.0f;
         return 0;
     }
 
-    /* sign 同时作用于反馈与输出，只反输出会让速度环变成正反馈 */
-    rpm_meas = m->speed_rpm_f * GIM_YAW_SIGN;
+    /* GM6020 自带转速分辨率 1 rpm（6 °/s），静止与亚 rpm 段恒为 0，
+     * 积分会在死区内持续累积再突然破静摩擦过冲；改用上板 IMU 角速度。 */
+    rpm_meas = y->fb_dps / RPM_2_ANGLE_PER_SEC;
     rpm_ref  = y->ref_dps / RPM_2_ANGLE_PER_SEC;
 
     /* 编码器 1 ms 窗口的量化噪声约 ±1 rpm，KP 放大后成为高频嗡声 */
     y->rpm_lpf += YAW_SPEED_LPF_ALPHA * (rpm_meas - y->rpm_lpf);
     y->act_dps  = y->rpm_lpf * RPM_2_ANGLE_PER_SEC;
 
+    err = rpm_ref - y->rpm_lpf;
     out = pid_calculate(y->pid_speed, y->rpm_lpf, rpm_ref);
 
-    /* 锁头与对接层出力上限不同：锁头用小力矩避免抖动，手动需要更大力量 */
+    /* 出力被限幅且误差仍指向限幅方向时撤销本周期积分，避免退饱和时过冲振荡 */
     if (out > (float)y->limit)
     {
-        out = (float)y->limit;
+        if (err > 0.0f)
+        {
+            y->pid_speed->Iout -= y->pid_speed->ITerm;
+            out -= y->pid_speed->ITerm;
+        }
+        if (out > (float)y->limit)
+        {
+            out = (float)y->limit;
+        }
     }
     else if (out < -(float)y->limit)
     {
-        out = -(float)y->limit;
+        if (err < 0.0f)
+        {
+            y->pid_speed->Iout -= y->pid_speed->ITerm;
+            out -= y->pid_speed->ITerm;
+        }
+        if (out < -(float)y->limit)
+        {
+            out = -(float)y->limit;
+        }
     }
 
     y->out = (int16_t)(out * GIM_YAW_SIGN);
@@ -126,6 +148,16 @@ void yaw_drive_update(void)
         /* 链路失效：目标清零并停止出力，由底盘速度环保持电刹 */
         s_yaw.enabled = 0U;
         s_yaw.ref_dps = 0.0f;
+        s_yaw.fb_dps  = 0.0f;
+        return;
+    }
+
+    if (bd_link_peer_ok() == 0U)
+    {
+        /* 握手、协议版本或对端角色不匹配时不执行 yaw 参考 */
+        s_yaw.enabled = 0U;
+        s_yaw.ref_dps = 0.0f;
+        s_yaw.fb_dps  = 0.0f;
         return;
     }
 
@@ -135,10 +167,12 @@ void yaw_drive_update(void)
          * 直接拒绝出力比误动作安全。 */
         s_yaw.enabled = 0U;
         s_yaw.ref_dps = 0.0f;
+        s_yaw.fb_dps  = 0.0f;
         return;
     }
 
     s_yaw.ref_dps = (float)c.yaw_ref * BD_SCALE_DPS10;
+    s_yaw.fb_dps  = (float)c.yaw_speed_d10 * BD_SCALE_DPS10;
     s_yaw.enabled = ((c.flags & BD_CMD_F_YAW_EN) != 0U) ? 1U : 0U;
 
     /* 对接层需要更大的手动力矩，锁头保持小上限避免抖动 */

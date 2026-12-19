@@ -395,6 +395,7 @@ static void chassis_motor_init(void)
 
         memset(&mcfg, 0, sizeof(mcfg));
         mcfg.type    = DJ_MOTOR_M3508;
+        mcfg.load    = DJ_LOAD_WHEEL;
         mcfg.bus     = CAN_CHASSIS;
         mcfg.id      = s_wheel_cfg[i].id;
         mcfg.control       = wheel_ctrl_cb;
@@ -546,6 +547,8 @@ static int16_t wheel_ctrl_cb(const dj_motor_measure_t *m, void *ctx)
     if (!m->online)
     {
         pid_clear(w->pid_speed);
+        w->out_last = w->ref_prev = 0.0f;
+        w->launching = 0U;
         w->act_rpm = 0.0f;
         w->out     = 0;
         return 0;

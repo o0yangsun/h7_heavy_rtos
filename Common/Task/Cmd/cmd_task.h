@@ -59,17 +59,23 @@ uint8_t cmd_get_supercap_request(void);
 
 /**
  * @brief 摩擦轮启动请求
- * @return 1 = 请求启动（sw1 上拨且遥控在线），0 = 停止
+ * @return 1 = 请求启动（sw1 上档，或 sw1 下档且 sw2 下档，sw2 非上档且遥控在线），0 = 停止
  * @note  ENABLE_FRICTION_BY_SW1 为 0 时恒返回 1
  */
 uint8_t cmd_get_friction_request(void);
 
 /**
  * @brief 云台锁头请求
- * @return 1 = 锁头（sw1 上/下且遥控在线），0 = 相对保持
+ * @return 1 = 锁头档（sw1 上/下且遥控在线），0 = 中档
  * @note  ENABLE_GIMBAL_BY_SW1 为 0 时恒返回 1
  */
 uint8_t cmd_get_gimbal_request(void);
+
+/**
+ * @brief 视觉自瞄模式请求
+ * @return 1 = sw1 下档、sw2 非上档且遥控在线，0 = 其他
+ */
+uint8_t cmd_get_auto_aim_request(void);
 
 /**
  * @brief pitch 出力请求

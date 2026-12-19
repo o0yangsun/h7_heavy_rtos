@@ -94,17 +94,23 @@ extern "C" {
 #define BD_CHASSIS_NORMAL           1U
 #define BD_CHASSIS_STOP             2U
 
-/* 拨弹模式，与 shoot_trigger_mode_e 的取值保持一致 */
+/* 拨弹模式，与 shoot_trigger_mode_e 的取值保持一致。
+ * 双板当前只下发 STOP/SINGLE/REVERSE，AUTO 由下板拒绝。 */
 #define BD_TRIGGER_STOP             0U
 #define BD_TRIGGER_SINGLE           1U
 #define BD_TRIGGER_AUTO             2U
 #define BD_TRIGGER_REVERSE          3U
 
-/* 拨盘故障位，与 SHOOT_FAULT_* 保持一致。
+/* 拨盘故障位，低三位沿用 SHOOT_FAULT_* 的定义。
  * 摩擦轮部分在上板本地判定，拨盘部分在下板判定后经 0x310 回传。 */
 #define BD_TRIG_F_FRIC_STALL        0x01U
-#define BD_TRIG_F_TRIGGER_STALL     0x02U
+#define BD_TRIG_F_TRIGGER_STALL     0x02U  /* 动作阶段低速大电流锁存 */
 #define BD_TRIG_F_OVERHEAT          0x04U
+#define BD_TRIG_F_OFFLINE           0x08U
+#define BD_TRIG_F_DRIVE             0x10U  /* 电调、超速、位置异常或初始化失败 */
+#define BD_TRIG_F_LINK              0x20U  /* 下板未收到有效指令或握手 */
+#define BD_TRIG_F_HOLD              0x40U  /* 保位阶段持续低速受力，可恢复活动故障 */
+#define BD_TRIG_F_COMMAND           0x80U  /* 收到非法或不支持的拨盘模式 */
 
 /* --------------------------- 0x310 状态标志 ----------------------------- */
 #define BD_ST_F_CMD_APPLIED         0x01U
@@ -153,10 +159,10 @@ extern "C" {
  *   0-1  vx_mmps       2-3  vy_mmps       4-5  vw_mrps
  *   6-7  yaw_ref       8    trigger_mode  9    shot_seq
  *   10   flags         11   chassis_mode  12-13 pitch_cdeg
- *   14-15 rod_cmd      16   aux_layer     17-18 保留
+ *   14-15 rod_cmd      16   aux_layer     17-18 yaw_speed_d10
  *   19   alive
  *
- * 字段顺序即线上顺序，改动必须同步 bd_proto.c 的 pack/unpack 偏移。
+ * 字段按偏移打包，改动必须同步 bd_proto.c 的 pack/unpack 偏移。
  */
 typedef struct
 {
@@ -165,13 +171,13 @@ typedef struct
     int16_t  vw_mrps;           /**< 0.001 rad/s */
     int16_t  yaw_ref;           /**< 0.1 deg/s，仅在 flags.b0 为 0 时有效 */
     uint8_t  trigger_mode;      /**< BD_TRIGGER_* */
-    uint8_t  shot_seq;          /**< 单调递增，下板按增量补执行 */
+    uint8_t  shot_seq;          /**< 8 位循环序号，失联或跳号后不补执行 */
     uint8_t  flags;             /**< BD_CMD_F_* */
     uint8_t  chassis_mode;      /**< BD_CHASSIS_* */
     int16_t  pitch_cdeg;        /**< 云台俯仰，0.01 deg */
     int16_t  rod_cmd;           /**< 丝杆点动，-660~660 原始值，仅 aux_layer=1 有效 */
     uint8_t  aux_layer;         /**< 1 = 对接层：底盘降速、禁自转、拨弹停用 */
-    uint8_t  reserved[2];
+    int16_t  yaw_speed_d10;     /**< 上板 IMU 实测 yaw 角速度，0.1 deg/s，下板速度内环反馈 */
 } bd_cmd_t;
 
 /** 0x310 底盘+yaw+拨盘状态，20 字节 */
@@ -187,7 +193,7 @@ typedef struct
     uint8_t  flags;             /**< BD_ST_F_* */
     uint8_t  trig_fault;        /**< 拨盘故障位，位定义见 BD_TRIG_F_* */
     int8_t   trig_temp;         /**< 拨盘电机温度 °C */
-    uint8_t  trig_ready;        /**< 1 = 拨盘到位可击发 */
+    uint8_t  trig_ready;        /**< 1 = 反馈有效、无故障且位置到位，不代表动作完成 */
     uint8_t  reserved;
 } bd_status_t;
 

@@ -60,8 +60,7 @@ static uint8_t  s_same_cnt[BD_SLOT_COUNT];
 static uint8_t  s_tx_alive[BD_SLOT_COUNT];
 static uint32_t s_last_rx_any_ms;
 
-/* s_rx 是所有消息共用的联合体，每毫秒会被 0x300 覆盖。
- * 对端版本与角色必须在解码 HELLO 时单独留存，否则读到的其实是速度指令的字节。 */
+/* 最近一次握手的版本和角色，须与 HELLO 时效一起检查。 */
 static volatile uint8_t s_peer_version;
 static volatile uint8_t s_peer_role;
 
@@ -184,7 +183,7 @@ void bd_link_rx_isr(uint32_t id, const uint8_t *data, uint8_t len)
 
     /* 连续多帧 alive 不变说明对端没有刷新发送计数，按丢帧统计 */
     alive = data[BD_ALIVE_OFFSET(len)];
-    if (alive == s_rx_alive[slot])
+    if (s_slot_len[slot] && alive == s_rx_alive[slot])
     {
         if (s_same_cnt[slot] < 0xFFU)
         {
@@ -194,6 +193,14 @@ void bd_link_rx_isr(uint32_t id, const uint8_t *data, uint8_t len)
         {
             g_bd_link_diag.rx_alive_gap++;
             s_same_cnt[slot] = 0U;
+        }
+        /* 重复控制、状态和握手帧不续期。同序号内容冲突时立即作废，
+         * 防止旧的使能位掩盖急停。下一个新序号重新建立有效快照。 */
+        if (slot == BD_SLOT_CMD || slot == BD_SLOT_STATUS || slot == BD_SLOT_HELLO)
+        {
+            if (memcmp(data, s_slot_buf[slot], len) != 0)
+                s_last_rx_ms[slot] = 0U;
+            return;
         }
     }
     else
@@ -277,40 +284,14 @@ uint8_t bd_link_tx(uint32_t id, const void *msg)
 
 void bd_link_update(uint32_t now_ms)
 {
-    uint8_t peer_ok     = 1U;
-    uint8_t hello_fresh = 0U;
-
-    /* 各消息的新鲜度由 slot_latest() 现算，这里只判握手帧，用于版本/角色校验 */
-    if (s_last_rx_ms[BD_SLOT_HELLO] != 0U)
-    {
-        hello_fresh = ((uint32_t)(now_ms - s_last_rx_ms[BD_SLOT_HELLO]) <
-                       slot_timeout_ms(BD_SLOT_HELLO)) ? 1U : 0U;
-    }
-
+    /* 以临界区内的当前时刻为准，避免 ISR 刚收到新帧导致无符号时间差回绕。 */
+    taskENTER_CRITICAL();
+    now_ms = HAL_GetTick();
     g_bd_link_diag.online = ((s_last_rx_any_ms != 0U) &&
                              ((uint32_t)(now_ms - s_last_rx_any_ms) < BD_TIMEOUT_SLOW_MS)) ? 1U : 0U;
 
-    if (hello_fresh == 0U)
-    {
-        peer_ok = 0U;
-    }
-    else if (s_peer_version != BD_PROTO_VERSION)
-    {
-        peer_ok = 0U;
-    }
-#if (BOARD_ROLE == BOARD_ROLE_GIMBAL)
-    else if (s_peer_role != BD_ROLE_CODE_CHASSIS)
-    {
-        peer_ok = 0U;
-    }
-#else
-    else if (s_peer_role != BD_ROLE_CODE_GIMBAL)
-    {
-        peer_ok = 0U;
-    }
-#endif
-
-    g_bd_link_diag.peer_ok = peer_ok;
+    taskEXIT_CRITICAL();
+    g_bd_link_diag.peer_ok = bd_link_peer_ok();
 }
 
 uint8_t bd_link_get_cmd(bd_cmd_t *out)
@@ -392,7 +373,17 @@ uint8_t bd_link_online(void)
 
 uint8_t bd_link_peer_ok(void)
 {
-    return g_bd_link_diag.peer_ok;
+    taskENTER_CRITICAL();
+    uint32_t last = s_last_rx_ms[BD_SLOT_HELLO];
+    uint8_t ok = last && (uint32_t)(HAL_GetTick() - last) < BD_TIMEOUT_SLOW_MS &&
+                 s_peer_version == BD_PROTO_VERSION &&
+#if (BOARD_ROLE == BOARD_ROLE_GIMBAL)
+                 s_peer_role == BD_ROLE_CODE_CHASSIS;
+#else
+                 s_peer_role == BD_ROLE_CODE_GIMBAL;
+#endif
+    taskEXIT_CRITICAL();
+    return ok;
 }
 
 #else /* ENABLE_BOARD_LINK */

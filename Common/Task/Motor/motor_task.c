@@ -529,6 +529,7 @@ void StartMotorTask(void const *argument)
 #if ENABLE_MOTOR_BENCH
         s_bench_tick++;
 #endif
+        dj_motor_update_online(HAL_GetTick(), DJ_MOTOR_OFFLINE_MS);
 #if ENABLE_MOTOR_MINIMAL_TX
         minimal_tx_step();
 #elif ENABLE_MOTOR_BUS_ID_PROBE
@@ -549,9 +550,6 @@ void StartMotorTask(void const *argument)
             bench_inject_feedback();
         }
 #endif
-
-        /* 维护在线状态 */
-        dj_motor_update_online(HAL_GetTick(), DJ_MOTOR_OFFLINE_MS);
 
         /* 刷新诊断信息，供 watch 窗口查看 */
         g_motor_diag.motor_count = dj_motor_get_count();
@@ -599,16 +597,22 @@ void StartMotorTask(void const *argument)
 
         {
             uint16_t mask = 0;
+            uint16_t faults = 0, latched = 0;
             uint8_t count = dj_motor_get_count();
 
             for (uint8_t i = 0; (i < count) && (i < 16U); i++)
             {
-                if (dj_motor_get_by_index(i)->measure.online)
+                dj_motor_object_t *motor = dj_motor_get_by_index(i);
+                if (motor->guard.active) faults |= (uint16_t)(1U << i);
+                if (motor->guard.latched || motor->overspeed_lock) latched |= (uint16_t)(1U << i);
+                if (motor->measure.online)
                 {
                     mask |= (uint16_t)(1U << i);
                 }
             }
             g_motor_diag.online_mask = mask;
+            g_motor_diag.fault_mask = faults;
+            g_motor_diag.latched_mask = latched;
         }
 
 #if ENABLE_DIAG_MOTOR

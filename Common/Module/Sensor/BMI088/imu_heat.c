@@ -53,6 +53,7 @@ void imu_heat_set_enable(uint8_t enable)
 void imu_heat_update(float temp_c)
 {
     float err;
+    float integ;
 
     if ((s_enable == 0U) || (temp_c < IMU_HEAT_VALID_MIN_C))
     {
@@ -66,30 +67,32 @@ void imu_heat_update(float temp_c)
 
     if (err < -IMU_HEAT_HYST_C)
     {
-        /* 超过目标温度：停止加热并清积分，防止冲温 */
-        s_integral = 0.0f;
-        s_duty     = 0.0f;
+        /* 超过目标温度：停止加热，保留积分供回落后续接 */
+        s_duty = 0.0f;
+        imu_heat_apply(0.0f);
+        return;
     }
-    else if (err > IMU_HEAT_HYST_C)
-    {
-        s_integral += IMU_HEAT_KI * err * IMU_HEAT_DT_S;
 
-        if (s_integral < 0.0f)
-        {
-            s_integral = 0.0f;
-        }
-        else if (s_integral > IMU_HEAT_DUTY_MAX)
-        {
-            s_integral = IMU_HEAT_DUTY_MAX;
-        }
+    s_duty = IMU_HEAT_KP * err;
 
-        s_duty = IMU_HEAT_KP * err + s_integral;
-    }
-    else
+    integ = s_integral + IMU_HEAT_KI * err * IMU_HEAT_DT_S;
+
+    if (integ < 0.0f)
     {
-        /* 滞环内维持当前输出，靠积分缓慢贴近目标 */
-        s_duty = s_integral;
+        integ = 0.0f;
     }
+    else if (integ > IMU_HEAT_DUTY_MAX)
+    {
+        integ = IMU_HEAT_DUTY_MAX;
+    }
+
+    /* 输出未饱和或需要回退积分时才更新，避免升温饱和期间积分堆积 */
+    if ((err < 0.0f) || ((s_duty + integ) <= IMU_HEAT_DUTY_MAX))
+    {
+        s_integral = integ;
+    }
+
+    s_duty += s_integral;
 
     if (s_duty > IMU_HEAT_DUTY_MAX)
     {

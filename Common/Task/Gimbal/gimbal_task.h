@@ -1,10 +1,10 @@
 /**
   ******************************************************************************
   * @file    gimbal_task.h
-  * @brief   云台任务：yaw GM6020(CAN2) / pitch M3508(CAN3)
+  * @brief   云台任务：yaw GM6020(CAN2) / pitch M3508(CAN1)
   *
-  * yaw：角度环 -> 角速度环 -> 电压输出。
-  * pitch：拨轮给目标角速度，速度环 -> 电流输出；开环模式下为恒流加降流。
+  * yaw：上板 IMU 角度外环 -> 0x300 -> 下板编码器速度内环。
+  * pitch：拨轮/视觉目标角 -> 上板 IMU 角度外环 -> 编码器速度内环。
   ******************************************************************************
   */
 
@@ -48,11 +48,11 @@ void gimbal_set_mode(gimbal_mode_e mode);
 
 /**
  * @brief 设置目标角度（相对中位，单位 °）
- * @note  yaw 与 pitch 都限幅到机械行程内；当前 pitch 由速度环驱动，目标角不参与控制
+ * @note  yaw 与 pitch 都限幅到机械行程内；pitch 目标角在同一次调用中生效
  */
 void gimbal_set_target(float yaw_deg, float pitch_deg);
 
-/** 设置目标角速度（°/s） */
+/** 设置目标角速度（°/s），仅 GIMBAL_MODE_SPEED 使用 */
 void gimbal_set_speed(float yaw_dps, float pitch_dps);
 
 /** 读反馈快照 */
@@ -68,6 +68,14 @@ gimbal_mode_e gimbal_get_mode(void);
  * @note  上板专用。yaw 速度内环在下板，本值经 0x300 下发
  */
 uint8_t gimbal_get_yaw_ref(float *dps);
+
+/**
+ * @brief 读 IMU 实测 yaw 角速度
+ * @param dps 输出，单位 °/s
+ * @return 1 = yaw 在线，0 = 无有效反馈
+ * @note  上板专用。下板速度内环用它替代 GM6020 的 1 rpm 量化转速
+ */
+uint8_t gimbal_get_yaw_speed(float *dps);
 
 #ifdef __cplusplus
 }

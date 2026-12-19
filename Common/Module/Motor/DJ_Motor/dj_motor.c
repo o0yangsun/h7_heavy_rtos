@@ -6,6 +6,7 @@
   */
 
 #include "dj_motor.h"
+#include "motor_guard.h"
 #include "robot_config.h"
 #include "board_role.h"
 #include "board_can.h"
@@ -23,10 +24,6 @@
 
 #define FRAME_PER_BUS           3U
 #define FRAME_TOTAL             (3U * FRAME_PER_BUS)
-
-/** 输出限幅 */
-#define DJ_CURRENT_LIMIT        16384   /* 3508/2006 电流 */
-#define DJ_VOLTAGE_LIMIT        30000   /* 6020 电压 */
 
 /** 反馈报文 ID 起点 */
 #define DJ_RX_ID_BASE           0x200U  /* 3508/2006: 0x200 + id */
@@ -97,13 +94,6 @@ static uint32_t frame_idx_to_stdid(uint8_t frame_idx)
         case FRAME_IDX_2FF: return 0x2FF;
         default:            return 0x200;
     }
-}
-
-static int16_t clamp_i16(int32_t v, int32_t limit)
-{
-    if (v >  limit) return (int16_t) limit;
-    if (v < -limit) return (int16_t)-limit;
-    return (int16_t)v;
 }
 
 static bool can_send_std(FDCAN_HandleTypeDef *h, uint32_t std_id, const uint8_t *data)
@@ -241,7 +231,7 @@ static void decode_feedback(dj_motor_object_t *motor, const uint8_t *data)
     ms->ecd        = (uint16_t)(((uint16_t)data[0] << 8) | data[1]);
     ms->speed_rpm  = (int16_t)(((uint16_t)data[2] << 8) | data[3]);
     ms->real_current = (int16_t)(((uint16_t)data[4] << 8) | data[5]);
-    ms->temperature  = data[6];
+    dj_guard_decode(motor->type, ms, data);
 
     /* 一阶平滑：编码器转速为 1 rpm 量化，微分项会把它放大成电流抖动 */
     ms->speed_rpm_f = (1.0f - DJ_SPEED_SMOOTH_COEF) * ms->speed_rpm_f
@@ -415,6 +405,7 @@ dj_motor_object_t *dj_motor_register(const dj_motor_config_t *cfg)
     motor = &s_motor[s_motor_count];
     memset(motor, 0, sizeof(*motor));
     motor->type       = cfg->type;
+    motor->load       = cfg->load;
     motor->bus        = cfg->bus;
     motor->id         = cfg->id;
     motor->frame_slot = frame_slot;
@@ -423,6 +414,7 @@ dj_motor_object_t *dj_motor_register(const dj_motor_config_t *cfg)
     motor->stopped       = true;            /* 默认松开，显式 enable 后才出力 */
     motor->overspeed_rpm = cfg->overspeed_rpm;
     motor->control       = cfg->control;
+    motor->guard_prepare = cfg->guard_prepare;
     motor->ctx           = cfg->ctx;
 
     s_slot_owner[frame_slot][msg_index]      = motor;
@@ -540,7 +532,7 @@ void dj_motor_send_all(void)
 #else
     uint8_t i;
     uint8_t slot;
-    uint32_t now_ms = HAL_GetTick();
+    uint32_t now_ms;
 
     /* 未被任何电机占用的字节必须清零，否则会残留上一轮的控制量 */
     for (slot = 0; slot < FRAME_TOTAL; slot++)
@@ -551,52 +543,22 @@ void dj_motor_send_all(void)
         }
     }
 
-    for (i = 0; i < s_motor_count; i++)
+    /* 每个回调使用一份完整反馈。先检查全组，再计算输出，避免从机
+     * 后注册时主机已经把非零指令填入同一帧。 */
+    static dj_motor_measure_t samples[DJ_MOTOR_MAX_COUNT];
+    const uint8_t count = s_motor_count;
+    for (i = 0; i < count; ++i)
+    {
+        taskENTER_CRITICAL();
+        samples[i] = s_motor[i].measure;
+        taskEXIT_CRITICAL();
+    }
+    now_ms = HAL_GetTick();
+    dj_guard_step(s_motor, samples, count, now_ms);
+    for (i = 0; i < count; ++i)
     {
         dj_motor_object_t *motor = &s_motor[i];
-        int32_t out = 0;
-
-        if (!motor->stopped && motor->control != NULL)
-        {
-            out = motor->control(&motor->measure, motor->ctx);
-        }
-
-        /* 超速保护：按实测转速直接断流，持续超过门限后锁定该电机。
-         * 上层堵转判据只覆盖低速大电流，覆盖不到高转速失控。 */
-        if ((motor->overspeed_rpm > 0.0f) &&
-            (fabsf((float)motor->measure.speed_rpm) > motor->overspeed_rpm))
-        {
-            out = 0;
-
-            if (motor->overspeed_cnt < 0xFFFFFFFFU)
-            {
-                motor->overspeed_cnt++;
-            }
-
-            if (motor->overspeed_cnt >= DJ_OVERSPEED_TRIP)
-            {
-                motor->overspeed_lock = true;   /* 锁定，只有显式清除才能恢复 */
-            }
-        }
-        else
-        {
-            motor->overspeed_cnt = 0U;
-        }
-
-        if (motor->overspeed_lock)
-        {
-            out = 0;
-        }
-
-        if (motor->type == DJ_MOTOR_GM6020)
-        {
-            out = clamp_i16(out, DJ_VOLTAGE_LIMIT);
-        }
-        else
-        {
-            out = clamp_i16(out, DJ_CURRENT_LIMIT);
-        }
-
+        int16_t out = motor->guard.final_cmd;
         s_frame_data[motor->frame_slot][2U * motor->msg_index]      = (uint8_t)((out >> 8) & 0xFF);
         s_frame_data[motor->frame_slot][2U * motor->msg_index + 1U] = (uint8_t)(out & 0xFF);
     }
@@ -662,11 +624,13 @@ void dj_motor_update_online(uint32_t now_ms, uint32_t timeout_ms)
     {
         dj_motor_object_t *motor = &s_motor[i];
 
+        taskENTER_CRITICAL();
         if (motor->measure.online &&
-            (uint32_t)(now_ms - motor->measure.last_update_ms) > timeout_ms)
+            (int32_t)(now_ms - motor->measure.last_update_ms) > (int32_t)timeout_ms)
         {
             motor->measure.online = false;
         }
+        taskEXIT_CRITICAL();
     }
 }
 
