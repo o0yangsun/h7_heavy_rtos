@@ -3,10 +3,9 @@
   * @file    transmission_task.c
   * @brief   小电脑链路线程：BCP 帧收发与指令快照，1 ms 周期
   *
-  *   下行解析 0x22 视觉、0x12 底盘、0xF0 心跳；上行 10 ms 发 0x23、100 ms 发 0x24。
-  *   0x24 的 can_fire 与 reject_reason 由 shoot_task 提供，本线程只做序列化：
-  *   有故障时拒绝原因取拨盘故障，无故障但拨盘未到位取拨盘未就绪；
-  *   摩擦轮、热量与裁判判据待接入。
+  *   下行解析 0x22 视觉、0x12 底盘、0xF0 心跳；上行 10 ms 发 0x23、50 ms 发 0x24。
+  *   0x24 的 can_fire 与 reject_reason 由板间任务统一开火门控提供，本线程只做序列化；
+  *   弹速与装填状态暂无传感器，保持占位。
   ******************************************************************************
   */
 
@@ -15,6 +14,7 @@
 #include "trans_usb.h"
 #include "gimbal_task.h"
 #include "shoot_task.h"
+#include "board_link_task.h"
 #include "task_common.h"
 #include "log_uart.h"
 #include "robot.h"
@@ -43,10 +43,8 @@ static float              s_yaw_vel_last_dps;
 static uint32_t           s_yaw_vel_last_ms;
 static float              s_yaw_acc_lpf_dps2;
 
-/* 0x24 是发射许可上报，不是开火命令：击发仍由 shoot_task 按遥控执行。
- * 未接入前保持不可开火占位，弹速无测速填 0，launcher_state 未知填 255。 */
-#define TRANS_SHOOT_CAN_FIRE_PLACEHOLDER        0U
-#define TRANS_SHOOT_REJECT_PLACEHOLDER          ((uint8_t)TRANS_SHOOT_REJECT_REFEREE_NOT_READY)
+/* 0x24 是发射许可上报，不是开火命令；can_fire 与 reject_reason 由板间任务统一门控提供。
+ * 弹速无测速填 0，launcher_state 未知填 255。 */
 #define TRANS_SHOOT_BULLET_SPEED_PLACEHOLDER    0U
 #define TRANS_SHOOT_LAUNCHER_STATE_PLACEHOLDER  255U
 
@@ -392,22 +390,8 @@ void StartTransmissionTask(void const *argument)
                     next_tx_24 += TRANS_SHOOT_STATUS_PERIOD_MS;
                 } while ((int32_t)(now - next_tx_24) >= 0);
 
-                /* 许可取自发射模块：故障优先，其次看拨盘是否到位 */
-                if (shoot_get_fault() != 0U)
-                {
-                    can_fire = 0U;
-                    reject   = (uint8_t)TRANS_SHOOT_REJECT_TRIGGER_FAULT;
-                }
-                else if (shoot_get_ready() == 0U)
-                {
-                    can_fire = 0U;
-                    reject   = (uint8_t)TRANS_SHOOT_REJECT_TRIGGER_NOT_READY;
-                }
-                else
-                {
-                    can_fire = 1U;
-                    reject   = (uint8_t)TRANS_SHOOT_REJECT_NONE;
-                }
+                /* 许可取自板间任务的统一开火门控 */
+                board_link_get_fire_status(&can_fire, &reject);
 
                 plen = trans_msg_build_shoot_status(
                     payload,

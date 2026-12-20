@@ -113,6 +113,7 @@ static float            s_vision_yaw_target_last = 0.0f;
 static uint8_t          s_vision_has_target  = 0U;
 static uint32_t         s_vision_tick_last   = 0U;
 static volatile uint32_t s_vision_yaw_reject = 0U;  /* 目标跳变保护拒绝计数 */
+static volatile uint8_t s_vision_fire_req    = 0U;  /* 1 = 视觉请求开火(mode=2 且目标已接受) */
 
 /* ------------------------------- 内部函数声明 ------------------------------ */
 
@@ -167,6 +168,16 @@ void gimbal_set_speed(float yaw_dps, float pitch_dps)
 gimbal_mode_e gimbal_get_mode(void)
 {
     return s_mode;
+}
+
+uint8_t gimbal_get_auto_aim_armed(void)
+{
+    return (s_auto_aim_armed != 0U) ? 1U : 0U;
+}
+
+uint8_t gimbal_vision_fire_request(void)
+{
+    return (s_vision_fire_req != 0U) ? 1U : 0U;
 }
 
 void gimbal_get_fdb(gimbal_fdb_t *out)
@@ -293,6 +304,7 @@ static void gimbal_vision_reset(void)
     s_vision_tracking   = 0U;
     s_vision_seq        = 0U;
     s_vision_yaw_ff_dps = 0.0f;
+    s_vision_fire_req   = 0U;
 }
 
 /**
@@ -955,6 +967,7 @@ static void gimbal_vision_update(const trans_vision_cmd_t *vision, uint8_t auto_
 
     if ((auto_aim == 0U) || (vision == NULL))
     {
+        s_vision_fire_req = 0U;
         return;
     }
 
@@ -972,6 +985,7 @@ static void gimbal_vision_update(const trans_vision_cmd_t *vision, uint8_t auto_
         s_vision_yaw_ff_dps  = 0.0f;
         s_vision_has_target  = 0U;
         s_vision_spin        = 0U;
+        s_vision_fire_req    = 0U;
     }
     else if (vision->seq != s_vision_seq)
     {
@@ -1033,6 +1047,7 @@ static void gimbal_vision_update(const trans_vision_cmd_t *vision, uint8_t auto_
                                                   VISION_YAW_MAX_DPS);
             s_vision_tracking = 1U;
             s_vision_spin     = vision->spin;
+            s_vision_fire_req = (vision->mode == 2U) ? 1U : 0U;
         }
         else
         {
@@ -1046,6 +1061,7 @@ static void gimbal_vision_update(const trans_vision_cmd_t *vision, uint8_t auto_
             s_vision_yaw_ff_dps = 0.0f;
             s_vision_has_target = 0U;
             s_vision_spin       = 0U;
+            s_vision_fire_req   = 0U;
         }
     }
 }

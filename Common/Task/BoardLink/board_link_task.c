@@ -9,6 +9,7 @@
 #include "board_link.h"
 #include "board_can.h"
 #include "board_proto.h"
+#include "trans_msg.h"
 #include "board_role.h"
 
 #include "task_common.h"
@@ -32,6 +33,21 @@
 #include "main.h"
 
 #include <string.h>
+
+static volatile uint8_t s_fire_can_fire      = 0U;
+static volatile uint8_t s_fire_reject_reason = (uint8_t)TRANS_SHOOT_REJECT_UNKNOWN;
+
+void board_link_get_fire_status(uint8_t *can_fire, uint8_t *reject_reason)
+{
+    if (can_fire != NULL)
+    {
+        *can_fire = s_fire_can_fire;
+    }
+    if (reject_reason != NULL)
+    {
+        *reject_reason = s_fire_reject_reason;
+    }
+}
 
 #if ENABLE_BOARD_LINK
 
@@ -70,103 +86,323 @@ static int16_t rad_to_cdeg(float rad)
 
 /* 触发方式沿用原 shoot_task 的行为：ch4 上推单发（边沿触发，回落到
  * TRIGGER_CH_REARM 以下才重新武装），下推持续反转，中间保持位置。
+ * 手动 ch4 优先；无手动输入时消费视觉开火请求，按拨盘到位与时间缓冲节拍发单发。
  * 决策结果经 0x300 的 trigger_mode / shot_seq 下发，拨弹位置环在下板闭合。 */
 static volatile uint8_t s_trig_mode    = BD_TRIGGER_STOP;
 static volatile uint8_t s_shot_seq     = 0U;
 static uint8_t          s_ch4_armed    = 1U;
 static uint32_t         s_last_shot_ms = 0U;
 
-/**
- * @brief 由 ch4 生成拨弹模式与发数序号
- * @param allowed 1 = 允许开火
- * @note  shot_seq 单调递增，下板按增量补执行，丢一帧不会漏发。
- *        allowed 为 0 时只停止模式，序号保持不回退。
- */
-static void trig_decide(uint8_t allowed)
+typedef enum
 {
-    int16_t  ch4;
-    uint32_t now;
+    VISION_FIRE_IDLE = 0,
+    VISION_FIRE_WAIT_READY,
+    VISION_FIRE_LOCKED
+} vision_fire_state_e;
 
-    if (allowed == 0U)
+static volatile uint8_t s_vision_fire_state = (uint8_t)VISION_FIRE_IDLE;
+static uint32_t s_vision_fire_t0 = 0U;
+static uint8_t  s_vision_seen_not_ready = 0U;
+static uint32_t s_trig_rdy_since = 0U;
+static uint8_t  s_trig_rdy_prev = 0U;
+static uint8_t  s_trig_rdy_stable = 0U;
+static uint32_t s_fric_rdy_since = 0U;
+static uint8_t  s_fric_rdy_prev = 0U;
+static uint8_t  s_fric_rdy_stable = 0U;
+static uint8_t  s_fire_trigger_en = 0U;
+
+static void fire_track(uint32_t now, uint8_t have_st, const bd_status_t *st)
+{
+    uint8_t rdy = ((have_st != 0U) && (st->trig_fault == 0U) && (st->trig_ready != 0U))
+                  ? 1U : 0U;
+    uint8_t fr  = (shoot_get_friction_state() == SHOOT_FRIC_READY) ? 1U : 0U;
+
+    if (rdy != 0U)
     {
-        s_trig_mode = BD_TRIGGER_STOP;
-        s_ch4_armed = 1U;               /* 恢复后第一次推杆即可击发 */
-        return;
-    }
-
-    ch4 = cmd_get_ch4();
-    now = HAL_GetTick();
-
-    if (ch4 > TRIGGER_CH_SINGLE)
-    {
-        if ((s_ch4_armed != 0U)
-            && ((uint32_t)(now - s_last_shot_ms) >= TRIGGER_MIN_INTERVAL_MS))
+        if (s_trig_rdy_prev == 0U)
         {
-            s_shot_seq++;
-            s_last_shot_ms = now;
-            s_trig_mode    = BD_TRIGGER_SINGLE;
+            s_trig_rdy_since = now;
         }
+        if ((uint32_t)(now - s_trig_rdy_since) >= VISION_FIRE_READY_STABLE_MS)
+        {
+            s_trig_rdy_stable = 1U;
+        }
+    }
+    else
+    {
+        s_trig_rdy_since  = now;
+        s_trig_rdy_stable = 0U;
+    }
+    s_trig_rdy_prev = rdy;
 
-        s_ch4_armed = 0U;
-    }
-    else if (ch4 < TRIGGER_CH_REARM)
+    if (fr != 0U)
     {
-        s_ch4_armed = 1U;
+        if (s_fric_rdy_prev == 0U)
+        {
+            s_fric_rdy_since = now;
+        }
+        if ((uint32_t)(now - s_fric_rdy_since) >= VISION_FIRE_FRICTION_STABLE_MS)
+        {
+            s_fric_rdy_stable = 1U;
+        }
     }
-
-    if (ch4 < TRIGGER_CH_REVERSE)
+    else
     {
-        s_trig_mode = BD_TRIGGER_REVERSE;
+        s_fric_rdy_since  = now;
+        s_fric_rdy_stable = 0U;
     }
-    else if (s_trig_mode == BD_TRIGGER_REVERSE)
-    {
-        s_trig_mode = BD_TRIGGER_STOP;
-    }
+    s_fric_rdy_prev = fr;
 }
 
 /**
- * @brief 开火许可判定
+ * @brief 发射硬件与授权门控，不含视觉请求与自瞄状态
+ * @param reject 输出拒绝原因，无拒绝为 NONE
  * @return 1 = 允许击发
- * @note  四道门控：遥控在线、上板发射机构无故障、下板拨盘无故障、
- *        裁判热量与弹量允许。裁判离线时不做热量约束，只保留本地保护。
  */
-static uint8_t fire_allowed(void)
+static uint8_t fire_base_allowed(uint8_t have_st, const bd_status_t *st, uint8_t *reject)
 {
-    bd_status_t  st;
     bd_referee_t rf;
+
+    *reject = (uint8_t)TRANS_SHOOT_REJECT_NONE;
 
     if (cmd_rc_online() == 0U)
     {
+        *reject = (uint8_t)TRANS_SHOOT_REJECT_RC_OFFLINE;
         return 0U;
     }
 
     /* 上板：摩擦轮堵转或超温。忽略新驱动层在摩擦轮未接入时置的 DRIVE 位 */
     if ((shoot_get_fault() & (uint8_t)~SHOOT_FAULT_DRIVE) != 0U)
     {
+        *reject = (uint8_t)TRANS_SHOOT_REJECT_SYSTEM_FAULT;
         return 0U;
     }
 
-    /* 下板：拨盘卡弹或超温。链路断时取不到状态，此时由 0x300 超时兜底 */
-    if ((bd_link_get_status(&st) != 0U) && (st.trig_fault != 0U))
+    if (have_st == 0U)
     {
+        *reject = (uint8_t)TRANS_SHOOT_REJECT_SYSTEM_FAULT;
         return 0U;
     }
 
-    /* 裁判：热量打满或没弹时禁止继续击发 */
+    if (st->trig_fault != 0U)
+    {
+        *reject = (uint8_t)TRANS_SHOOT_REJECT_TRIGGER_FAULT;
+        return 0U;
+    }
+
+    /* 裁判：热量打满或没弹时禁止继续击发，离线不做约束 */
     if ((bd_link_get_referee(&rf) != 0U) && (rf.online != 0U))
     {
         if ((rf.heat_limit != 0U) && (rf.barrel_heat >= rf.heat_limit))
         {
+            *reject = (uint8_t)TRANS_SHOOT_REJECT_HEAT_LIMIT;
             return 0U;
         }
 
         if (rf.bullets == 0U)
         {
+            *reject = (uint8_t)TRANS_SHOOT_REJECT_NO_AMMO;
             return 0U;
         }
     }
 
     return 1U;
+}
+
+/**
+ * @brief 生成拨弹模式、发数序号与 0x24 发射许可
+ * @note  手动 ch4 优先；视觉请求按 WAIT_TRIGGER 状态机节拍发单发。
+ *        shot_seq 单调递增，下板按增量补执行，丢一帧不会漏发。
+ */
+static void trig_decide(void)
+{
+    bd_status_t st;
+    uint32_t now = HAL_GetTick();
+    uint8_t have_st;
+    uint8_t hw_ok;
+    uint8_t friction_ok;
+    uint8_t fire_ok;
+    uint8_t vision_req;
+    uint8_t manual_active;
+    uint8_t reject = (uint8_t)TRANS_SHOOT_REJECT_NONE;
+    int16_t ch4;
+
+    have_st = (bd_link_get_status(&st) != 0U) ? 1U : 0U;
+    if (have_st == 0U)
+    {
+        memset(&st, 0, sizeof(st));
+    }
+
+    fire_track(now, have_st, &st);
+
+    hw_ok = fire_base_allowed(have_st, &st, &reject);
+
+    friction_ok = 1U;
+#if FIRE_REQUIRE_FRICTION
+    if (s_fric_rdy_stable == 0U)
+    {
+        friction_ok = 0U;
+    }
+#endif
+    fire_ok = ((hw_ok != 0U) && (friction_ok != 0U)) ? 1U : 0U;
+    if ((hw_ok != 0U) && (friction_ok == 0U))
+    {
+        reject = (uint8_t)TRANS_SHOOT_REJECT_FRICTION_NOT_READY;
+    }
+
+    ch4 = cmd_get_ch4();
+    manual_active = ((ch4 > TRIGGER_CH_REARM) || (ch4 < TRIGGER_CH_REVERSE)) ? 1U : 0U;
+    vision_req = gimbal_vision_fire_request();
+
+    if (manual_active != 0U)
+    {
+        if (s_vision_fire_state == (uint8_t)VISION_FIRE_WAIT_READY)
+        {
+            s_vision_fire_state = (uint8_t)VISION_FIRE_IDLE;
+        }
+
+        if (hw_ok == 0U)
+        {
+            s_trig_mode = BD_TRIGGER_STOP;
+            s_ch4_armed = 1U;
+        }
+        else
+        {
+            if (ch4 > TRIGGER_CH_SINGLE)
+            {
+                if ((s_ch4_armed != 0U)
+                    && ((uint32_t)(now - s_last_shot_ms) >= TRIGGER_MIN_INTERVAL_MS))
+                {
+                    s_shot_seq++;
+                    s_last_shot_ms = now;
+                    s_trig_mode    = BD_TRIGGER_SINGLE;
+                }
+
+                s_ch4_armed = 0U;
+            }
+            else if (ch4 < TRIGGER_CH_REARM)
+            {
+                s_ch4_armed = 1U;
+            }
+
+            if (ch4 < TRIGGER_CH_REVERSE)
+            {
+                s_trig_mode = BD_TRIGGER_REVERSE;
+            }
+            else if (s_trig_mode == BD_TRIGGER_REVERSE)
+            {
+                s_trig_mode = BD_TRIGGER_STOP;
+            }
+        }
+    }
+    else
+    {
+        if (ch4 < TRIGGER_CH_REARM)
+        {
+            s_ch4_armed = 1U;
+        }
+        if (s_trig_mode == BD_TRIGGER_REVERSE)
+        {
+            s_trig_mode = BD_TRIGGER_STOP;
+        }
+
+        if (fire_ok == 0U)
+        {
+            if ((s_vision_fire_state == (uint8_t)VISION_FIRE_LOCKED)
+                && (vision_req == 0U))
+            {
+                s_vision_fire_state = (uint8_t)VISION_FIRE_IDLE;
+            }
+            if (s_vision_fire_state == (uint8_t)VISION_FIRE_WAIT_READY)
+            {
+                if ((have_st != 0U) && (st.trig_fault != 0U))
+                {
+                    s_vision_fire_state = (uint8_t)VISION_FIRE_LOCKED;
+                }
+                else
+                {
+                    s_vision_fire_state = (uint8_t)VISION_FIRE_IDLE;
+                }
+            }
+            s_trig_mode = BD_TRIGGER_STOP;
+        }
+        else
+        {
+            if ((s_vision_fire_state == (uint8_t)VISION_FIRE_LOCKED)
+                && (vision_req == 0U))
+            {
+                /* 视觉请求释放后才解除锁定 */
+                s_vision_fire_state = (uint8_t)VISION_FIRE_IDLE;
+            }
+
+            if (s_vision_fire_state == (uint8_t)VISION_FIRE_WAIT_READY)
+            {
+                if ((have_st != 0U) && (st.trig_ready == 0U))
+                {
+                    s_vision_seen_not_ready = 1U;
+                }
+                if ((s_vision_seen_not_ready != 0U) && (s_trig_rdy_stable != 0U)
+                    && ((uint32_t)(now - s_last_shot_ms) >= VISION_FIRE_HOLD_MS))
+                {
+                    s_vision_fire_state = (uint8_t)VISION_FIRE_IDLE;
+                }
+                else if ((uint32_t)(now - s_vision_fire_t0) >= VISION_FIRE_READY_TIMEOUT_MS)
+                {
+                    s_vision_fire_state = (uint8_t)VISION_FIRE_LOCKED;
+                    s_trig_mode = BD_TRIGGER_STOP;
+                }
+            }
+            else if (s_vision_fire_state == (uint8_t)VISION_FIRE_IDLE)
+            {
+                if ((vision_req != 0U) && (s_trig_rdy_stable != 0U)
+                    && ((uint32_t)(now - s_last_shot_ms) >= VISION_FIRE_HOLD_MS))
+                {
+                    s_shot_seq++;
+                    s_last_shot_ms = now;
+                    s_trig_mode = BD_TRIGGER_SINGLE;
+                    s_vision_fire_state = (uint8_t)VISION_FIRE_WAIT_READY;
+                    s_vision_fire_t0 = now;
+                    s_vision_seen_not_ready = 0U;
+                }
+                else if ((vision_req == 0U) && (s_trig_mode == BD_TRIGGER_SINGLE))
+                {
+                    s_trig_mode = BD_TRIGGER_STOP;
+                }
+            }
+        }
+    }
+
+    if ((hw_ok != 0U) && (friction_ok != 0U)
+        && (gimbal_get_auto_aim_armed() != 0U)
+        && (manual_active == 0U)
+        && (s_vision_fire_state == (uint8_t)VISION_FIRE_IDLE)
+        && (s_trig_rdy_stable != 0U)
+        && ((uint32_t)(now - s_last_shot_ms) >= VISION_FIRE_HOLD_MS))
+    {
+        s_fire_can_fire     = 1U;
+        s_fire_reject_reason = (uint8_t)TRANS_SHOOT_REJECT_NONE;
+    }
+    else
+    {
+        s_fire_can_fire = 0U;
+        if ((hw_ok != 0U) && (friction_ok != 0U)
+            && (reject == (uint8_t)TRANS_SHOOT_REJECT_NONE))
+        {
+            if (gimbal_get_auto_aim_armed() == 0U)
+            {
+                reject = (uint8_t)TRANS_SHOOT_REJECT_VISION_NOT_ACTIVE;
+            }
+            else if ((manual_active != 0U)
+                     || (s_vision_fire_state != (uint8_t)VISION_FIRE_IDLE)
+                     || (s_trig_rdy_stable == 0U)
+                     || ((uint32_t)(now - s_last_shot_ms) < VISION_FIRE_HOLD_MS))
+            {
+                reject = (uint8_t)TRANS_SHOOT_REJECT_TRIGGER_NOT_READY;
+            }
+        }
+        s_fire_reject_reason = reject;
+    }
+    s_fire_trigger_en = hw_ok;
 }
 
 static void build_cmd(bd_cmd_t *m)
@@ -246,16 +482,14 @@ static void build_cmd(bd_cmd_t *m)
     }
 
     /* 开火不看 sw2 档位：整车失能（sw2 上档）时仍可拨弹。
-     * 门控见 fire_allowed()：遥控在线 + 上板无故障 + 下板拨盘无故障 + 裁判热量弹量。 */
+     * 门控见 fire_base_allowed() 与 trig_decide() 的视觉状态机。 */
     {
-        uint8_t fire_ok = fire_allowed();
-
-        trig_decide(fire_ok);
+        trig_decide();
 
         m->trigger_mode = s_trig_mode;
         m->shot_seq     = s_shot_seq;
 
-        if (fire_ok != 0U)
+        if (s_fire_trigger_en != 0U)
         {
             m->flags |= BD_CMD_F_TRIGGER_EN;
         }
@@ -486,7 +720,7 @@ static void print_diag(void)
                    (unsigned)rf.barrel_heat,
                    (unsigned)rf.heat_limit,
                    (unsigned)rf.bullets,
-                   (unsigned)fire_allowed());
+                   (unsigned)s_fire_can_fire);
     }
 #else
     log_printf("\r\n");

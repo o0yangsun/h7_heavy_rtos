@@ -74,7 +74,7 @@
 #define ENABLE_FRICTION_BENCH           0   /* 摩擦轮台架：上电延时后定速转动，上车必须为 0 */
 #define ENABLE_FRICTION_BY_SW1          1   /* 1 = sw1 上档或 sw1 下档且 sw2 下档启动摩擦轮 */
 /* 1 = 拨弹授权要求摩擦轮实际状态 READY；摩擦轮未接入时置 0 */
-#define FIRE_REQUIRE_FRICTION           0
+#define FIRE_REQUIRE_FRICTION           1
 
 #define ENABLE_MOTOR_BENCH              0
 #define ENABLE_MOTOR_LOOPBACK           0

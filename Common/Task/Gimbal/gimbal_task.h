@@ -61,6 +61,12 @@ void gimbal_get_fdb(gimbal_fdb_t *out);
 /** 当前模式 */
 gimbal_mode_e gimbal_get_mode(void);
 
+/** 自瞄使能状态，1 = sw1 下档且 sw2 非上档 */
+uint8_t gimbal_get_auto_aim_armed(void);
+
+/** 视觉开火请求，1 = mode=2 且当前目标已被接受 */
+uint8_t gimbal_vision_fire_request(void);
+
 /**
  * @brief 读 yaw 角度外环输出的目标角速度
  * @param dps 输出，单位 °/s

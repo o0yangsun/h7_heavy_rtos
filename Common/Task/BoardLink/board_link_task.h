@@ -15,8 +15,13 @@
 extern "C" {
 #endif
 
+#include <stdint.h>
+
 /** 线程入口 */
 void StartBoardLinkTask(void const *argument);
+
+/** 读上板统一开火门控结果，供 0x24 上报 */
+void board_link_get_fire_status(uint8_t *can_fire, uint8_t *reject_reason);
 
 #ifdef __cplusplus
 }

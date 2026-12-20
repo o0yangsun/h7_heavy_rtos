@@ -322,7 +322,7 @@ typedef struct
 /* -------------------------------- 传输参数 -------------------------------- */
 #define TRANS_TASK_PERIOD_MS            1U
 #define TRANS_GIMBAL_FB_PERIOD_MS       10U      /* 0x23，小电脑超时 150 ms */
-#define TRANS_SHOOT_STATUS_PERIOD_MS    100U     /* 0x24，小电脑超时 200 ms */
+#define TRANS_SHOOT_STATUS_PERIOD_MS    50U      /* 0x24，小电脑超时 200 ms */
 #define TRANS_RX_TIMEOUT_MS             150U     /* 下行帧失效时间，与 PC vision_timeout 对齐 */
 #define TRANS_RX_DRAIN_MAX              128U     /* 单圈最多处理的字节数 */
 #define TRANS_RX_RING_SIZE              512U     /* USB 接收环形缓冲，必须是 2 的幂 */
@@ -519,6 +519,12 @@ typedef struct
 #define TRIGGER_CH_REVERSE          (-400)
 /* 两次单发的最小间隔，防止机械抖动引起的重复触发 */
 #define TRIGGER_MIN_INTERVAL_MS     250U
+
+/* 视觉持续请求开火：单发后等待拨盘到位的最短间隔与超时 */
+#define VISION_FIRE_HOLD_MS             400U
+#define VISION_FIRE_READY_TIMEOUT_MS    1000U
+#define VISION_FIRE_READY_STABLE_MS     50U
+#define VISION_FIRE_FRICTION_STABLE_MS  100U
 
 /* -------------------------------- 串口参数 -------------------------------- */
 #define USART_PERIOD_MS             1U

@@ -130,7 +130,7 @@ uint8_t trans_msg_parse_vision(const trans_frame_t *f, trans_vision_cmd_t *out, 
     }
 
     mode = f->data[0];
-    out->mode = mode & 0x03U;
+    out->mode = mode & 0x7FU;
     out->spin = (mode & TRANS_VISION_FLAG_SPIN_TARGET) ? 1U : 0U;
     if (out->mode > 2U)
     {
