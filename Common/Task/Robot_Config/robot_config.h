@@ -64,6 +64,7 @@
  *****************************************/
 #define ENABLE_CHASSIS_BENCH            0
 #define CHASSIS_CMD_FROM_CMD_TASK       1   /* 1：指令来自 CmdTask，0：手动注入 */
+#define ENABLE_CHS_YAW_HOLD             1   /* 1：对接层用底盘 IMU yaw 角速度闭环压住慢速漂移 */
 
 #define GIMBAL_DEBUG_AXIS               0   /* 0：双轴，1：仅 yaw，2：仅 pitch */
 #define ENABLE_GIMBAL_BENCH             0   /* 台架正弦摆动，调云台时置 1 */

@@ -461,6 +461,7 @@ void cmd_get_chassis(cmd_chassis_t *out)
     out->vw     = float_constrain((float)c.vw_mrps * BD_SCALE_MRPS, -CHS_MAX_VW, CHS_MAX_VW);
     out->mode   = ((c.flags & BD_CMD_F_SPIN) != 0U) ? CMD_MODE_SPIN : CMD_MODE_RC;
     out->online = 1U;
+    out->aux_layer = c.aux_layer;
 #else
     /* CmdTask 逐字段写 g_cmd_chassis，跨任务读取需临界区，否则可能读到
      * 新的 vx 配旧的 vw，并被原样固化成一帧跨板指令 */

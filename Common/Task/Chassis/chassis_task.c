@@ -14,6 +14,7 @@
 #include "board_role.h"
 #include "yaw_drive.h"
 #include "trigger_drive.h"
+#include "ins_task.h"
 #include "robot.h"
 #include "robot_config.h"
 #include "user_lib.h"
@@ -44,6 +45,14 @@ static volatile float         s_cmd_vy = 0.0f;
 static volatile float         s_cmd_vw = 0.0f;
 static chassis_fdb_t          s_fdb;
 static volatile uint8_t       s_bench_stage = 0U;
+static volatile uint8_t       s_aux_layer = 0U;
+static float                  s_yaw_hold_i = 0.0f;
+static uint8_t                s_aux_prev = 0U;
+static float                  s_head_ref = 0.0f;
+static uint8_t                s_head_ref_valid = 0U;
+static float                  s_heading = 0.0f;   /* 轮速里程计航向，rad */
+static uint32_t               s_head_settle_t0 = 0U;
+static float                  s_head_i = 0.0f;
 
 /* 四轮 ID、安装方向、运动学系数，顺序 ID1~ID4 */
 static const chs_wheel_cfg_t  s_wheel_cfg[CHS_WHEEL_NUM] = CHS_WHEEL_CFG;
@@ -212,6 +221,18 @@ void StartChassisTask(void const *argument)
             cmd_chassis_t c;
 
             cmd_get_chassis(&c);
+            s_aux_layer = c.aux_layer;
+
+            if ((s_aux_prev == 0U) && (s_aux_layer != 0U))
+            {
+                /* 进入对接层：清积分，重新抓航向基准 */
+                s_yaw_hold_i    = 0.0f;
+                s_head_i        = 0.0f;
+                s_heading       = 0.0f;
+                s_head_ref_valid = 0U;
+                s_head_settle_t0 = HAL_GetTick();
+            }
+            s_aux_prev = s_aux_layer;
 
             if (c.online == 0U)
             {
@@ -319,6 +340,89 @@ void StartChassisTask(void const *argument)
                 {
                     float rpm[CHS_WHEEL_NUM];
 
+#if ENABLE_CHS_YAW_HOLD
+                    if (s_aux_layer != 0U)
+                    {
+                        ins_attitude_t att;
+
+                        ins_get_attitude(&att);
+                        if (att.valid != 0U)
+                        {
+                            float w   = att.gyro[2] * CHS_YAW_HOLD_SIGN;
+                            float err = 0.0f - w;
+                            float vw_hold;
+
+                            if (fabsf(att.gyro[2]) < CHS_YAW_HOLD_DEADZONE)
+                            {
+                                /* 速率死区内不纠正并泄积分，避免静摩擦极限环 */
+                                s_yaw_hold_i *= 0.995f;
+                                vw_hold = 0.0f;
+                            }
+                            else
+                            {
+                                s_yaw_hold_i += CHS_YAW_HOLD_KI * err * 0.001f;
+                                s_yaw_hold_i = float_constrain(s_yaw_hold_i,
+                                                               -CHS_YAW_HOLD_IMAX,
+                                                               CHS_YAW_HOLD_IMAX);
+                                vw_hold = CHS_YAW_HOLD_KP * err + s_yaw_hold_i;
+                            }
+
+                            /* 航向基准保持：进层静置后抓一次基准，之后把偏角拉回 */
+                            if (s_head_ref_valid == 0U)
+                            {
+                                if (((uint32_t)(HAL_GetTick() - s_head_settle_t0)
+                                     >= CHS_HEAD_HOLD_SETTLE_MS) &&
+                                    (fabsf(att.gyro[2]) < CHS_HEAD_HOLD_STILL_RAD_S))
+                                {
+                                    s_head_ref       = s_heading;
+                                    s_head_ref_valid = 1U;
+                                }
+                            }
+                            else
+                            {
+                                float derr = s_heading - s_head_ref;
+
+                                while (derr > 3.14159265f)
+                                {
+                                    derr -= 6.2831853f;
+                                }
+                                while (derr < -3.14159265f)
+                                {
+                                    derr += 6.2831853f;
+                                }
+
+                                if (fabsf(derr) < CHS_HEAD_HOLD_DEADZONE)
+                                {
+                                    /* 死区内不纠正并泄积分，避免静摩擦极限环 */
+                                    s_head_i *= 0.995f;
+                                }
+                                else
+                                {
+                                    s_head_i += CHS_HEAD_HOLD_KI * derr * 0.001f;
+                                    s_head_i = float_constrain(s_head_i,
+                                                               -CHS_HEAD_HOLD_IMAX,
+                                                               CHS_HEAD_HOLD_IMAX);
+
+                                    /* 轮速里程计 vw 与 gyro 反号，航向项取负 */
+                                    vw_hold -= float_constrain(CHS_HEAD_HOLD_KP * derr + s_head_i,
+                                                               -CHS_HEAD_HOLD_MAX,
+                                                               CHS_HEAD_HOLD_MAX);
+                                }
+                            }
+
+                            vw += float_constrain(vw_hold,
+                                                  -CHS_YAW_HOLD_VW_MAX,
+                                                  CHS_YAW_HOLD_VW_MAX);
+                        }
+                    }
+                    else
+                    {
+                        s_yaw_hold_i     = 0.0f;
+                        s_head_i         = 0.0f;
+                        s_head_ref_valid = 0U;
+                    }
+#endif
+
                     mecanum_calc(vx, vy, vw, rpm);
                     for (i = 0; i < CHS_WHEEL_NUM; i++)
                     {
@@ -349,6 +453,11 @@ void StartChassisTask(void const *argument)
 
             mecanum_odom(act, &s_fdb.vx_act, &s_fdb.vy_act, &s_fdb.vw_act);
             s_fdb.online_mask = mask;
+
+            /* 轮速里程计航向积分（替代 IMU yaw_total，避免零偏吸收导致慢漂） */
+            s_heading += s_fdb.vw_act * 0.001f;
+            if (s_heading > 3.14159265f)  { s_heading -= 6.2831853f; }
+            if (s_heading < -3.14159265f) { s_heading += 6.2831853f; }
         }
 
         chassis_update_fdb();

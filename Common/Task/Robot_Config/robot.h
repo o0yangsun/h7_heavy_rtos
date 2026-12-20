@@ -98,6 +98,21 @@ typedef struct
 #define CHS_SPEED_STATIC_RPM        30.0f
 /* 电刹模式下转速低于此值即认为静止，清积分避免噪声累积 */
 #define CHS_LOCK_IDLE_RPM           3.0f
+/* 对接层 yaw 角速度闭环：用底盘 IMU gyro_z 压住慢速起步的漂移 */
+#define CHS_YAW_HOLD_SIGN           (-1.0f)  /* 修正方向：实测 vw 负向使 gyro_z 正向 */
+#define CHS_YAW_HOLD_KP             1.0f    /* 角速度误差 -> vw 修正增益 */
+#define CHS_YAW_HOLD_KI             0.5f    /* 积分增益，消除恒定扰动 */
+#define CHS_YAW_HOLD_IMAX           0.5f    /* 积分限幅 rad/s */
+#define CHS_YAW_HOLD_VW_MAX         0.3f    /* 修正 vw 上限 rad/s */
+#define CHS_YAW_HOLD_DEADZONE       0.02f   /* 角速度死区 rad/s（约 1.1°/s），死区内不纠正 */
+/* 对接层航向基准保持：进层静置抓基准，之后把偏角拉回 */
+#define CHS_HEAD_HOLD_SETTLE_MS     2500U   /* 抓基准前静置时长 */
+#define CHS_HEAD_HOLD_STILL_RAD_S   0.052f  /* 抓基准静止角速度门限 rad/s（约 3°/s） */
+#define CHS_HEAD_HOLD_KP            2.0f    /* 航向误差 -> vw 增益 */
+#define CHS_HEAD_HOLD_KI            0.5f    /* 航向积分，消除恒定扰动 */
+#define CHS_HEAD_HOLD_IMAX          0.5f    /* 航向积分限幅 rad/s */
+#define CHS_HEAD_HOLD_MAX           0.5f    /* 航向修正 vw 上限 rad/s */
+#define CHS_HEAD_HOLD_DEADZONE      0.035f  /* 航向死区 rad（约 2°），死区内不纠正避免静摩擦极限环 */
 
 /* 底盘台架测试 */
 #define CHS_BENCH_WHEEL_RPM         800.0f
