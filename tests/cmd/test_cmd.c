@@ -13,6 +13,14 @@ static uint32_t tick;
 uint32_t HAL_GetTick(void) { return tick; }
 void log_printf(const char *fmt, ...) { (void)fmt; }
 
+void buzzer_play_tone(uint16_t freq_hz, uint16_t on_ms, uint16_t gap_ms, uint8_t repeat)
+{
+    (void)freq_hz;
+    (void)on_ms;
+    (void)gap_ms;
+    (void)repeat;
+}
+
 volatile rc_dbus_obj_t dbus_data_fdb;
 volatile uint32_t dbus_heartbeat;
 

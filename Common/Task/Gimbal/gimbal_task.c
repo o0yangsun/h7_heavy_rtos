@@ -428,6 +428,10 @@ static void gimbal_yaw_target_step(uint8_t auto_aim)
     s_yaw_target_rate_dps = 0.0f;
 #if ENABLE_AUX_LAYER
     s_yaw_manual_dps = cmd_get_yaw_manual_dps();
+    if (cmd_take_yaw_lock_event() != 0U)
+    {
+        gimbal_request_yaw_capture();
+    }
 #else
     (void)auto_aim;
 #endif

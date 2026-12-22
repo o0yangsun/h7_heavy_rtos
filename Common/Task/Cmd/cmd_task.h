@@ -134,6 +134,15 @@ uint8_t cmd_rc_online(void);
  */
 uint8_t cmd_take_yaw_recenter(void);
 
+/**
+ * @brief 取一次精细对接 yaw 锁定事件
+ * @return 1 = 本次刚进入锁定（已清零），0 = 无
+ */
+uint8_t cmd_take_yaw_lock_event(void);
+
+/** 精细对接 yaw 是否处于锁定状态，1 = 锁定 */
+uint8_t cmd_get_yaw_locked(void);
+
 #ifdef __cplusplus
 }
 #endif

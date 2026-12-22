@@ -281,6 +281,16 @@ typedef struct
 #define CMD_DOCK_DEADBAND           20.0f       /* 右摇杆每轴死区，满量程 660 */
 #define CMD_DOCK_EXPO               0.5f        /* 0 为线性，1 为纯二次 */
 #define CMD_DOCK_ACC_XY             1.0f        /* 合速度提速步长 mm/s，每 1 ms */
+/* 精细对接 yaw 锁定：左右摇杆内八保持 3s 切换 */
+#define CMD_DOCK_YAW_LOCK_EARLY     300         /* 内八提前抑制门限，先冻结对接输出 */
+#define CMD_DOCK_YAW_LOCK_THRESHOLD 520         /* 内八四通道满偏门限，满量程 660 */
+#define CMD_DOCK_YAW_LOCK_CENTER    150         /* 四通道回中门限，解除手势输出抑制 */
+#define CMD_DOCK_YAW_LOCK_MS        3000U
+#define CMD_DOCK_YAW_CONFIRM_MS     500U        /* 精细对接 yaw 摇杆起始确认时间 */
+#define CMD_DOCK_YAW_BEEP_HZ        2000U
+#define CMD_DOCK_YAW_BEEP_ON_MS     60U
+#define CMD_DOCK_YAW_BEEP_GAP_MS    60U
+#define CMD_DOCK_UNLOCK_BEEP_ON_MS  120U
 /* yaw 手动满偏角速度，取旧速度环实车满偏约 70 °/s 的手感。 */
 #define CMD_AUX_YAW_MAX_DPS         70.0f
 #define CMD_AUX_YAW_DEADBAND        40          /* yaw 手动死区 */

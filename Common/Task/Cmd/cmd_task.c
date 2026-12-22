@@ -19,6 +19,7 @@
 #include "user_lib.h"
 #include "cmsis_os.h"
 #include "main.h"
+#include "buzzer.h"
 
 #include <math.h>
 #include <string.h>
@@ -38,6 +39,14 @@ static cmd_mode_e     s_mode = CMD_MODE_RELAX;
 #if ENABLE_AUX_LAYER
 static volatile uint8_t s_aux_layer = 0U;      /* 1 = 对接层：丝杆 + yaw 手动 */
 static uint8_t s_dock_prev = 0U;               /* 上周期是否为精细对接 */
+static volatile uint8_t s_yaw_locked = 0U;     /* 1 = 精细对接 yaw 锁定 */
+static volatile uint8_t s_yaw_lock_event = 0U; /* 1 = 锁定事件待云台消费 */
+static uint8_t  s_lock_gesture_hold = 0U;      /* 1 = 内八手势保持，抑制对接输出 */
+static uint8_t  s_lock_gesture_armed = 1U;
+static uint32_t s_lock_gesture_ms = 0U;
+static int8_t   s_yaw_manual_dir = 0;          /* yaw 摇杆方向：-1/0/+1 */
+static uint32_t s_yaw_manual_ms = 0U;          /* yaw 摇杆连续有效时间 */
+static uint8_t  s_yaw_manual_confirmed = 0U;   /* 1 = yaw 摇杆确认完成 */
 #endif
 
 /* 斜坡当前值 */
@@ -95,6 +104,34 @@ static float dock_ramp_start(float cur, float target)
         return 0.0f;
     }
     return (fabsf(cur) < fabsf(target)) ? cur : target;
+}
+
+static uint8_t dock_yaw_lock_gesture(void)
+{
+    return ((s_rc.ch1 <= -CMD_DOCK_YAW_LOCK_THRESHOLD) &&
+            (s_rc.ch2 <= -CMD_DOCK_YAW_LOCK_THRESHOLD) &&
+            (s_rc.ch3 >= CMD_DOCK_YAW_LOCK_THRESHOLD) &&
+            (s_rc.ch4 <= -CMD_DOCK_YAW_LOCK_THRESHOLD)) ? 1U : 0U;
+}
+
+static uint8_t dock_yaw_lock_early(void)
+{
+    return ((s_rc.ch1 <= -CMD_DOCK_YAW_LOCK_EARLY) &&
+            (s_rc.ch2 <= -CMD_DOCK_YAW_LOCK_EARLY) &&
+            (s_rc.ch3 >= CMD_DOCK_YAW_LOCK_EARLY) &&
+            (s_rc.ch4 <= -CMD_DOCK_YAW_LOCK_EARLY)) ? 1U : 0U;
+}
+
+static uint8_t dock_sticks_centered(void)
+{
+    return ((s_rc.ch1 <= CMD_DOCK_YAW_LOCK_CENTER) &&
+            (s_rc.ch1 >= -CMD_DOCK_YAW_LOCK_CENTER) &&
+            (s_rc.ch2 <= CMD_DOCK_YAW_LOCK_CENTER) &&
+            (s_rc.ch2 >= -CMD_DOCK_YAW_LOCK_CENTER) &&
+            (s_rc.ch3 <= CMD_DOCK_YAW_LOCK_CENTER) &&
+            (s_rc.ch3 >= -CMD_DOCK_YAW_LOCK_CENTER) &&
+            (s_rc.ch4 <= CMD_DOCK_YAW_LOCK_CENTER) &&
+            (s_rc.ch4 >= -CMD_DOCK_YAW_LOCK_CENTER)) ? 1U : 0U;
 }
 
 static void cmd_dock_apply(void)
@@ -196,7 +233,16 @@ static void cmd_rc_apply(void)
     if (docking)
     {
         aux = BD_AUX_DOCK;
-        cmd_dock_apply();
+        if (s_lock_gesture_hold != 0U)
+        {
+            s_vx = 0.0f;
+            s_vy = 0.0f;
+            s_vw = 0.0f;
+        }
+        else
+        {
+            cmd_dock_apply();
+        }
     }
     else
 #endif
@@ -234,6 +280,121 @@ static void cmd_aux_apply(uint8_t rc_online)
     {
         s_aux_layer = layer;
         s_rod_armed = 0U;
+    }
+}
+
+/**
+ * @brief 精细对接内八手势切换 yaw 锁定，并在手势期间抑制对接输出
+ * @note  只在 sw1 中档 + sw2 下档识别；退出该模式或遥控掉线时解除锁定。
+ */
+static void cmd_yaw_lock_gesture_apply(uint8_t rc_online)
+{
+    uint8_t docking = ((rc_online != 0U) && (s_mode == CMD_MODE_RC) &&
+                       (s_aux_layer != 0U) && (s_rc.sw1 == RC_MI) &&
+                       (s_rc.sw2 == RC_DN)) ? 1U : 0U;
+
+    if (docking == 0U)
+    {
+        s_yaw_locked         = 0U;
+        s_yaw_lock_event     = 0U;
+        s_lock_gesture_hold  = 0U;
+        s_lock_gesture_armed = 1U;
+        s_lock_gesture_ms    = 0U;
+        s_yaw_manual_dir     = 0;
+        s_yaw_manual_ms      = 0U;
+        s_yaw_manual_confirmed = 0U;
+        return;
+    }
+
+    if (dock_yaw_lock_early() != 0U)
+    {
+        s_lock_gesture_hold = 1U;
+    }
+
+    if (dock_yaw_lock_gesture() != 0U)
+    {
+        s_lock_gesture_hold = 1U;
+        if (s_lock_gesture_armed != 0U)
+        {
+            if (s_lock_gesture_ms < CMD_DOCK_YAW_LOCK_MS)
+            {
+                s_lock_gesture_ms++;
+            }
+            if (s_lock_gesture_ms >= CMD_DOCK_YAW_LOCK_MS)
+            {
+                s_lock_gesture_armed = 0U;
+                if (s_yaw_locked == 0U)
+                {
+                    s_yaw_locked     = 1U;
+                    s_yaw_lock_event = 1U;
+#if (BOARD_ROLE == BOARD_ROLE_GIMBAL)
+                    buzzer_play_tone(CMD_DOCK_YAW_BEEP_HZ,
+                                     CMD_DOCK_YAW_BEEP_ON_MS,
+                                     CMD_DOCK_YAW_BEEP_GAP_MS, 3U);
+#endif
+                }
+                else
+                {
+                    s_yaw_locked = 0U;
+#if (BOARD_ROLE == BOARD_ROLE_GIMBAL)
+                    buzzer_play_tone(CMD_DOCK_YAW_BEEP_HZ,
+                                     CMD_DOCK_UNLOCK_BEEP_ON_MS, 0U, 1U);
+#endif
+                }
+            }
+        }
+    }
+    else
+    {
+        s_lock_gesture_ms = 0U;
+        if (dock_sticks_centered() != 0U)
+        {
+            s_lock_gesture_hold  = 0U;
+            s_lock_gesture_armed = 1U;
+        }
+    }
+}
+
+/**
+ * @brief 精细对接 yaw 手动摇杆起始确认，持续 0.5s 后才允许出力
+ */
+static void cmd_yaw_manual_confirm_apply(uint8_t rc_online)
+{
+    uint8_t fine = ((rc_online != 0U) && (s_mode == CMD_MODE_RC) &&
+                    (s_aux_layer != 0U) && (s_rc.sw1 == RC_MI) &&
+                    (s_rc.sw2 == RC_DN)) ? 1U : 0U;
+    int16_t ch3 = s_rc.ch3;
+    int8_t  dir;
+
+    if ((fine == 0U) || (s_lock_gesture_hold != 0U) || (s_yaw_locked != 0U))
+    {
+        s_yaw_manual_dir       = 0;
+        s_yaw_manual_ms        = 0U;
+        s_yaw_manual_confirmed = 0U;
+        return;
+    }
+    if ((ch3 <= CMD_AUX_YAW_DEADBAND) && (ch3 >= -CMD_AUX_YAW_DEADBAND))
+    {
+        s_yaw_manual_dir       = 0;
+        s_yaw_manual_ms        = 0U;
+        s_yaw_manual_confirmed = 0U;
+        return;
+    }
+
+    dir = (ch3 > 0) ? 1 : -1;
+    if (dir != s_yaw_manual_dir)
+    {
+        s_yaw_manual_dir       = dir;
+        s_yaw_manual_ms        = 0U;
+        s_yaw_manual_confirmed = 0U;
+    }
+    if (s_yaw_manual_ms < CMD_DOCK_YAW_CONFIRM_MS)
+    {
+        s_yaw_manual_ms++;
+    }
+    if (s_yaw_manual_ms >= CMD_DOCK_YAW_CONFIRM_MS)
+    {
+        s_yaw_manual_confirmed = 1U;
     }
 }
 #endif
@@ -337,6 +498,27 @@ uint8_t cmd_take_yaw_recenter(void)
     s_yaw_recenter = 0U;
 
     return v;
+}
+
+uint8_t cmd_take_yaw_lock_event(void)
+{
+#if ENABLE_AUX_LAYER
+    uint8_t v = s_yaw_lock_event;
+
+    s_yaw_lock_event = 0U;
+    return v;
+#else
+    return 0U;
+#endif
+}
+
+uint8_t cmd_get_yaw_locked(void)
+{
+#if ENABLE_AUX_LAYER
+    return s_yaw_locked;
+#else
+    return 0U;
+#endif
 }
 
 #if ENABLE_PITCH_BY_WHEEL
@@ -467,6 +649,11 @@ int16_t cmd_get_rod_cmd(void)
         s_rod_armed = 0U;
         return 0;
     }
+    if (s_lock_gesture_hold != 0U)
+    {
+        s_rod_armed = 0U;
+        return 0;
+    }
     if ((ch4 <= CMD_AUX_ROD_DEADBAND) && (ch4 >= -CMD_AUX_ROD_DEADBAND))
     {
         s_rod_armed = 1U;
@@ -488,7 +675,13 @@ float cmd_get_yaw_manual_dps(void)
 #if ENABLE_AUX_LAYER
     int16_t ch3 = s_rc.ch3;
 
-    if (s_aux_layer == 0U)
+    if ((s_aux_layer == 0U) || (s_lock_gesture_hold != 0U) ||
+        (s_yaw_locked != 0U))
+    {
+        return 0.0f;
+    }
+    if ((s_rc.sw1 == RC_MI) && (s_rc.sw2 == RC_DN) &&
+        (s_yaw_manual_confirmed == 0U))
     {
         return 0.0f;
     }
@@ -628,6 +821,8 @@ void StartCmdTask(void const *argument)
         /* 生成指令 */
 #if ENABLE_AUX_LAYER
         cmd_aux_apply(rc_online);
+        cmd_yaw_lock_gesture_apply(rc_online);
+        cmd_yaw_manual_confirm_apply(rc_online);
 #endif
         cmd_rc_apply();
         cmd_yaw_recenter_apply();

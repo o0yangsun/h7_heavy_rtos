@@ -47,6 +47,11 @@ uint8_t cmd_take_yaw_recenter(void)
     return v;
 }
 
+uint8_t cmd_take_yaw_lock_event(void)
+{
+    return 0U;
+}
+
 void trans_get_vision(trans_vision_cmd_t *out)
 {
     *out = g_test_vision;
