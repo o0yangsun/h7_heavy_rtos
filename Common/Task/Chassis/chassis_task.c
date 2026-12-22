@@ -12,6 +12,7 @@
 #include "cmd_task.h"
 #include "power_task.h"
 #include "board_role.h"
+#include "board_proto.h"
 #include "yaw_drive.h"
 #include "trigger_drive.h"
 #include "ins_task.h"
@@ -20,6 +21,7 @@
 #include "user_lib.h"
 #include "cmsis_os.h"
 
+#include <math.h>
 #include <string.h>
 
 /* --------------------------------- 内部状态 -------------------------------- */
@@ -35,7 +37,9 @@ typedef struct
     float              ref_prev;      /**< 上周期目标绝对值，用于检测从 0 起步 */
     uint32_t           launch_tick;   /**< 起步时刻 ms */
     uint8_t            launching;     /**< 1 = 软启动进行中 */
+    bool               dock_integrating; /**< 上周期是否允许精细对接轮速积分 */
     float              out_last;      /**< 上周期输出，用于斜率限制 */
+    float              dock_ff;       /**< 精细对接当前转矩前馈，轮速坐标系 */
 } chs_wheel_t;
 
 static chs_wheel_t            s_wheel[CHS_WHEEL_NUM];
@@ -46,6 +50,11 @@ static volatile float         s_cmd_vw = 0.0f;
 static chassis_fdb_t          s_fdb;
 static volatile uint8_t       s_bench_stage = 0U;
 static volatile uint8_t       s_aux_layer = 0U;
+static volatile uint8_t       s_dock_active = 0U;  /* 与四轮目标一起交给 MotorTask */
+static volatile bool          s_dock_centered;      /* 平移回中，独立于航向修正 */
+static volatile float         s_dock_x_share;       /* 横移占比，0 前后，1 左右 */
+static volatile float         s_dock_slowest;       /* 横移最慢轮实际/目标转速 */
+static bool                   s_dock_yaw_blocked;
 static float                  s_yaw_hold_i = 0.0f;
 static uint8_t                s_aux_prev = 0U;
 static float                  s_head_ref = 0.0f;
@@ -147,6 +156,69 @@ void chassis_get_fdb(chassis_fdb_t *out)
     taskEXIT_CRITICAL();
 }
 
+#if ENABLE_CHS_YAW_HOLD
+/* 精细对接只在平移期间保持本次起步的 IMU 航向。不累积轮速里程计误差。 */
+static float dock_yaw_correction(float vx, float vy, const ins_attitude_t *att)
+{
+    if (vx == 0.0f && vy == 0.0f)
+    {
+        s_dock_yaw_blocked = false;
+        s_head_ref_valid = 0U;
+        return 0.0f;
+    }
+    if (!att->valid || s_dock_yaw_blocked)
+    {
+        s_head_ref_valid = 0U;
+        return 0.0f;
+    }
+    if (!s_head_ref_valid)
+    {
+        s_head_ref = att->yaw;
+        s_head_ref_valid = 1U;
+    }
+
+    float angle = att->yaw - s_head_ref;
+    if (angle > PI)  { angle -= 2.0f * PI; }
+    if (angle < -PI) { angle += 2.0f * PI; }
+    if (fabsf(vx) > fabsf(vy) && fabsf(angle) >= CHS_DOCK_YAW_STOP)
+    {
+        s_dock_yaw_blocked = true;
+        return 0.0f;
+    }
+    float rate = att->gyro[2];
+    angle -= float_constrain(angle, -CHS_DOCK_HEADING_DEAD, CHS_DOCK_HEADING_DEAD);
+    rate -= float_constrain(rate, -CHS_YAW_HOLD_DEADZONE, CHS_YAW_HOLD_DEADZONE);
+
+    /* 与底盘实测 gyro_z 符号一致。按逆解力臂将速度预算转成角速度。 */
+    float limit = CHS_DOCK_YAW_RATIO * sqrtf(vx * vx + vy * vy)
+                  / (CHS_LENGTH_A + CHS_LENGTH_B);
+    limit = float_constrain(limit, 0.0f, CHS_DOCK_YAW_MAX);
+    float correction = -CHS_YAW_HOLD_SIGN * (CHS_DOCK_HEADING_KP * angle
+                                            + CHS_DOCK_RATE_KP * rate);
+    return float_constrain(correction, -limit, limit);
+}
+#endif
+
+/* 只在横移为主且各轮都有明确目标时比较进度。按各轮自己的目标归一化，
+ * 使航向修正或斜向指令造成的正常轮速差不被当成打滑。 */
+static float dock_slowest_ratio(float vx, float vy, const float *rpm, const float *act)
+{
+    float slowest = 1.0f;
+    if (fabsf(vx) <= 2.0f * fabsf(vy))
+    {
+        return slowest;
+    }
+    for (uint8_t i = 0; i < CHS_WHEEL_NUM; ++i)
+    {
+        if (fabsf(rpm[i]) <= 0.5f)
+        {
+            return 1.0f;
+        }
+        slowest = float_constrain(act[i] / rpm[i], 0.0f, slowest);
+    }
+    return slowest;
+}
+
 /* --------------------------------- 任务入口 -------------------------------- */
 
 /**
@@ -155,7 +227,9 @@ void chassis_get_fdb(chassis_fdb_t *out)
  */
 void StartChassisTask(void const *argument)
 {
+#if ENABLE_DIAG_CHASSIS
     uint32_t last_print = 0;
+#endif
     uint8_t  i;
 #if ENABLE_CHASSIS_BENCH
     uint32_t bench_t0 = 0;
@@ -200,7 +274,9 @@ void StartChassisTask(void const *argument)
 
     for (;;)
     {
+#if ENABLE_CHASSIS_BENCH || ENABLE_DIAG_CHASSIS
         uint32_t now = HAL_GetTick();
+#endif
         float vx = 0.0f;
         float vy = 0.0f;
         float vw = 0.0f;
@@ -222,10 +298,14 @@ void StartChassisTask(void const *argument)
 
             cmd_get_chassis(&c);
             s_aux_layer = c.aux_layer;
-
-            if ((s_aux_prev == 0U) && (s_aux_layer != 0U))
+            if (s_aux_layer != BD_AUX_DOCK)
             {
-                /* 进入对接层：清积分，重新抓航向基准 */
+                s_dock_yaw_blocked = false;
+            }
+
+            if ((s_aux_prev != s_aux_layer) && (s_aux_layer != 0U))
+            {
+                /* 两个对接挡位的航向基准来源不同，互切时也需重新捕获。 */
                 s_yaw_hold_i    = 0.0f;
                 s_head_i        = 0.0f;
                 s_heading       = 0.0f;
@@ -266,14 +346,19 @@ void StartChassisTask(void const *argument)
         switch (s_mode)
         {
             case CHASSIS_MODE_RELAX:
+                s_dock_active = 0U;
                 for (i = 0; i < CHS_WHEEL_NUM; i++)
                 {
                     s_wheel[i].ref_rpm = 0.0f;
                     dj_motor_relax(s_wheel[i].motor);
+                    /* 失能后 MotorTask 不再调用该轮回调。 */
+                    s_wheel[i].dock_ff = 0.0f;
+                    s_wheel[i].dock_integrating = false;
                 }
                 break;
 
             case CHASSIS_MODE_STOP:
+                s_dock_active = 0U;
                 for (i = 0; i < CHS_WHEEL_NUM; i++)
                 {
                     s_wheel[i].ref_rpm = 0.0f;
@@ -339,6 +424,7 @@ void StartChassisTask(void const *argument)
                 if (!direct)
                 {
                     float rpm[CHS_WHEEL_NUM];
+                    bool docking = !ENABLE_CHASSIS_BENCH && s_aux_layer == BD_AUX_DOCK;
 
 #if ENABLE_CHS_YAW_HOLD
                     if (s_aux_layer != 0U)
@@ -346,7 +432,15 @@ void StartChassisTask(void const *argument)
                         ins_attitude_t att;
 
                         ins_get_attitude(&att);
-                        if (att.valid != 0U)
+                        if (docking)
+                        {
+                            vw += dock_yaw_correction(vx, vy, &att);
+                            if (s_dock_yaw_blocked)
+                            {
+                                vx = vy = vw = 0.0f;
+                            }
+                        }
+                        else if (att.valid != 0U)
                         {
                             float w   = att.gyro[2] * CHS_YAW_HOLD_SIGN;
                             float err = 0.0f - w;
@@ -424,10 +518,23 @@ void StartChassisTask(void const *argument)
 #endif
 
                     mecanum_calc(vx, vy, vw, rpm);
+                    float x_share = 0.0f;
+                    float slowest = 1.0f;
+                    if (docking && (vx != 0.0f || vy != 0.0f))
+                    {
+                        x_share = vx * vx / (vx * vx + vy * vy);
+                        slowest = dock_slowest_ratio(vx, vy, rpm, s_fdb.rpm_act);
+                    }
+                    taskENTER_CRITICAL();
+                    s_dock_active = docking;
+                    s_dock_centered = (vx == 0.0f) && (vy == 0.0f);
+                    s_dock_x_share = x_share;
+                    s_dock_slowest = slowest;
                     for (i = 0; i < CHS_WHEEL_NUM; i++)
                     {
                         s_wheel[i].ref_rpm = rpm[i];
                     }
+                    taskEXIT_CRITICAL();
                     s_fdb.vx_cmd = vx;
                     s_fdb.vy_cmd = vy;
                     s_fdb.vw_cmd = vw;
@@ -640,6 +747,78 @@ static void chassis_kin_selfcheck(void)
     }
 }
 
+/* 只处理精细对接的轮速积分。保留测量微分历史和输出斜率，避免反打时电流突变。 */
+static float dock_speed_pid(chs_wheel_t *w)
+{
+    pid_obj_t *pid = w->pid_speed;
+    const float ref = w->ref_rpm;
+    const float normal_limit = pid->IntegralLimit;
+    const bool integrate = !s_dock_centered && (fabsf(ref) > 0.5f);
+
+    /* 回中、刚进挡、单轮过零或反向时，梯形积分不能带入上周期误差。 */
+    if (!integrate || !w->dock_integrating || (ref * pid->Ref < 0.0f))
+    {
+        pid->Iout = 0.0f;
+        pid->Last_Err = 0.0f;
+    }
+    w->dock_integrating = integrate;
+
+    /* 轮速 PID 开启 PID_Integral_Limit，零限幅阻止滑行刹车时重新积累。 */
+    pid->IntegralLimit = integrate ? CHS_DOCK_SPEED_I_MAX : 0.0f;
+    float out = pid_calculate(pid, w->act_rpm, ref);
+    pid->IntegralLimit = normal_limit;
+    return out;
+}
+
+/* 横移、前后滚阻不同。转矩前馈与速度反馈相加，匀速时仍提供滚阻电流。
+ * 不复用旧的电流下限。电机安装方向只在最终输出处变换一次。 */
+static float dock_torque_cmd(chs_wheel_t *w, float feedback)
+{
+    const float ref = w->ref_rpm;
+    const float target = fabsf(ref);
+    const float dir = (ref < 0.0f) ? -1.0f : 1.0f;
+    const float speed = w->act_rpm * dir;
+
+    if (s_dock_centered || target <= 0.5f || speed < -CHS_LOCK_IDLE_RPM)
+    {
+        w->dock_ff = 0.0f;
+        return feedback;
+    }
+    if (speed >= target + CHS_DOCK_FULL_REF_RPM)
+    {
+        w->dock_ff = 0.0f;
+        return (feedback * dir < 0.0f) ? feedback : 0.0f;
+    }
+
+    const float x = s_dock_x_share;
+    float rolling = CHS_DOCK_FF_Y + x * (CHS_DOCK_FF_X - CHS_DOCK_FF_Y);
+    float start = CHS_DOCK_FF_START_Y + x * (CHS_DOCK_FF_START_X - CHS_DOCK_FF_START_Y);
+    float fade = (target < CHS_DOCK_FADE_RPM) ? target : CHS_DOCK_FADE_RPM;
+    float weight = float_constrain(target / CHS_DOCK_FULL_REF_RPM, 0.0f, 1.0f);
+    float demand = weight * (rolling + start * float_constrain(1.0f - speed / fade, 0.0f, 1.0f));
+    /* 超速时逐渐撤掉前馈，反打时不继承旧方向的电流。 */
+    demand *= float_constrain(1.0f - (speed - target) / CHS_DOCK_FULL_REF_RPM, 0.0f, 1.0f);
+    float prev = w->dock_ff * dir;
+    float next = ((prev > 0.0f) ? prev : 0.0f) + CHS_DOCK_FF_STEP;
+    float ff = (next < demand) ? next : demand;
+    w->dock_ff = dir * ff;
+
+    float drive = feedback * dir + ff;
+    /* 只削减领先轮同向驱动力，不额外抬升慢轮，也不产生反向电流。 */
+    float lead = speed - target * s_dock_slowest - CHS_DOCK_SYNC_DEAD_RPM;
+    float trim = (lead > 0.0f && s_dock_slowest < 1.0f) ? CHS_DOCK_SYNC_KP * lead : 0.0f;
+    if ((drive > CHS_DOCK_DRIVE_MAX || trim > 0.0f) && w->pid_speed->ITerm * dir > 0.0f)
+    {
+        /* 限制出力期间不让积分继续抵消限幅。 */
+        w->pid_speed->Iout -= w->pid_speed->ITerm;
+    }
+    if (drive <= 0.0f)
+    {
+        return drive * dir;
+    }
+    return dir * float_constrain(drive - trim, 0.0f, CHS_DOCK_DRIVE_MAX);
+}
+
 /**
  * @brief 单轮速度环，在 MotorTask 的 1kHz 上下文里跑
  */
@@ -651,6 +830,13 @@ static int16_t wheel_ctrl_cb(const dj_motor_measure_t *m, void *ctx)
     if ((w == NULL) || (m == NULL) || (w->pid_speed == NULL))
     {
         return 0;
+    }
+
+    bool docking = (s_mode == CHASSIS_MODE_NORMAL) && s_dock_active;
+    if (!docking || !m->online)
+    {
+        w->dock_ff = 0.0f;
+        w->dock_integrating = false;
     }
 
     if (!m->online)
@@ -693,11 +879,15 @@ static int16_t wheel_ctrl_cb(const dj_motor_measure_t *m, void *ctx)
 
     w->ref_prev = fabsf(w->ref_rpm);
 
-    out = pid_calculate(w->pid_speed, w->act_rpm, w->ref_rpm);
+    out = docking ? dock_speed_pid(w)
+                  : pid_calculate(w->pid_speed, w->act_rpm, w->ref_rpm);
 
-    /* 静摩擦补偿：仅当输出与目标同向且幅值不足时补到最小有效值，
-     * 反向输出说明已经超速，必须保留给 PID 去刹车 */
-    if (w->ref_rpm > 0.5f)
+    /* 精细挡用转矩前馈，其余模式保留原静摩擦补偿。 */
+    if (docking)
+    {
+        out = dock_torque_cmd(w, out);
+    }
+    else if (w->ref_rpm > 0.5f)
     {
         if ((out >= 0.0f) && (out < CHS_SPEED_MIN_OUT)
             && (w->act_rpm < CHS_SPEED_STATIC_RPM))

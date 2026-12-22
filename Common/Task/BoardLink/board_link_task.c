@@ -465,7 +465,7 @@ static void build_cmd(bd_cmd_t *m)
 
     /* 对接层：丝杆点动量与层标志随帧下发。层内底盘已由 cmd_rc_apply 限速 */
     m->rod_cmd   = clamp_i16((float)cmd_get_rod_cmd(), 32767.0f);
-    m->aux_layer = cmd_get_aux_layer();
+    m->aux_layer = c.aux_layer;
 
     /* 上板 IMU 实测角速度回传给下板速度内环，替代 GM6020 整数 rpm 反馈 */
     {

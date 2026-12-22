@@ -67,6 +67,10 @@ static void test_switch_matrix(void)
                 exp_pitch  = (online != 0U && sw2 != RC_UP) ? 1U : 0U;
                 exp_mode   = ((online != 0U) && (sw2 != RC_UP)) ? CMD_MODE_RC : CMD_MODE_RELAX;
 
+                s_mode = cmd_mode_from_sw(online);
+                cmd_rc_apply();
+                assert(g_cmd_chassis.aux_layer == (!exp_aux ? 0U :
+                       (sw1 == RC_MI ? BD_AUX_DOCK : BD_AUX_ACTIVE)));
                 assert(cmd_get_auto_aim_request() == exp_auto);
                 assert(cmd_get_friction_request() == exp_fric);
                 assert(cmd_get_aux_layer() == exp_aux);
@@ -128,6 +132,76 @@ static void test_chassis_normal_in_auto_aim(void)
     assert(cmd_mode_from_sw(1U) == CMD_MODE_RELAX);
 }
 
+static void drive_stick(int16_t x, int16_t y, uint8_t online, unsigned cycles)
+{
+    s_rc.ch1 = x;
+    s_rc.ch2 = y;
+    s_mode = cmd_mode_from_sw(online);
+    cmd_aux_apply(online);
+    while (cycles-- > 0U)
+    {
+        cmd_rc_apply();
+    }
+}
+
+static void test_dock_translation(void)
+{
+    float prev = 0.0f;
+    int ch;
+
+    set_switches(RC_MI, RC_MI);
+    s_rc.ch3 = 660;
+    drive_stick(660, 660, 1U, 1U);
+    assert(s_vx == -2500.0f && s_vy == 4000.0f && s_vw > 0.0f);
+
+    /* 切入不继承高速或自转，斜向提速时保持扣除死区后的 1:2 方向。 */
+    set_switches(RC_MI, RC_DN);
+    drive_stick(340, 660, 1U, 1U);
+    assert(g_cmd_chassis.online && g_cmd_chassis.vw == 0.0f);
+    assert(fabsf(hypotf(s_vx, s_vy) - CMD_DOCK_ACC_XY) < 0.001f);
+    assert(fabsf(2.0f * s_vx + s_vy) < 0.001f);
+    drive_stick(340, 660, 1U, 250U);
+    assert(fabsf(hypotf(s_vx, s_vy) - CMD_DOCK_MAX_SPEED) < 0.001f);
+    assert(fabsf(2.0f * s_vx + s_vy) < 0.001f);
+
+    /* 松杆、正负死区边界及反向起步。 */
+    drive_stick(20, -20, 1U, 1U);
+    assert(s_vx == 0.0f && s_vy == 0.0f);
+    drive_stick(-20, 330, 1U, 100U);
+    assert(s_vx == 0.0f && (int16_t)s_vy == 71);
+    drive_stick(0, -330, 1U, 1U);
+    assert(s_vy == -CMD_DOCK_ACC_XY);
+    drive_stick(0, -330, 1U, 100U);
+    assert((int16_t)s_vy == -71);
+    drive_stick(0, 0, 1U, 1U);
+    assert(s_vy == 0.0f);
+
+    /* 扫过全行程，核对单轴单调性、小杆量和上限。 */
+    for (ch = 0; ch <= 660; ch++)
+    {
+        drive_stick((int16_t)ch, 0, 1U, 1U);
+        assert(-s_vx >= prev && -s_vx <= CMD_DOCK_MAX_SPEED);
+        assert(s_vy == 0.0f && s_vw == 0.0f);
+        if (ch == 66)  { assert((int16_t)s_vx == -7); }
+        if (ch == 165) { assert((int16_t)s_vx == -27); }
+        prev = -s_vx;
+    }
+    assert(prev == CMD_DOCK_MAX_SPEED);
+
+    drive_stick(660, 660, 0U, 1U);
+    assert(!g_cmd_chassis.online && s_vx == 0.0f && s_vy == 0.0f);
+    drive_stick(660, 660, 1U, 250U);
+    assert(fabsf(hypotf(s_vx, s_vy) - CMD_DOCK_MAX_SPEED) < 0.001f);
+
+    /* 同为对接层，sw1 上挡保留原速度；切回中挡重新起步。 */
+    set_switches(RC_UP, RC_DN);
+    drive_stick(660, 660, 1U, 1U);
+    assert(s_vx == -500.0f && s_vy == 800.0f && s_vw == 0.0f);
+    set_switches(RC_MI, RC_DN);
+    drive_stick(-660, 0, 1U, 1U);
+    assert(s_vx == CMD_DOCK_ACC_XY && s_vy == 0.0f);
+}
+
 static void test_aux_yaw_manual(void)
 {
     set_switches(RC_MI, RC_DN);
@@ -164,9 +238,10 @@ int main(void)
 
     test_switch_matrix();
     test_chassis_normal_in_auto_aim();
+    test_dock_translation();
     test_aux_yaw_manual();
     test_rc_online_timeout();
 
-    printf("PASS: CmdTask switch mapping, auto-aim/friction/aux requests and RC timeout\n");
+    printf("PASS: CmdTask switches, precision docking, aux requests and RC timeout\n");
     return 0;
 }

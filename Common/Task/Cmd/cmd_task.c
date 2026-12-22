@@ -20,6 +20,7 @@
 #include "cmsis_os.h"
 #include "main.h"
 
+#include <math.h>
 #include <string.h>
 
 /* ------------------------------- 全局变量 -------------------------------- */
@@ -36,6 +37,7 @@ static cmd_mode_e     s_mode = CMD_MODE_RELAX;
 
 #if ENABLE_AUX_LAYER
 static volatile uint8_t s_aux_layer = 0U;      /* 1 = 对接层：丝杆 + yaw 手动 */
+static uint8_t s_dock_prev = 0U;               /* 上周期是否为精细对接 */
 #endif
 
 /* 斜坡当前值 */
@@ -46,6 +48,7 @@ static int16_t  s_mx, s_my, s_mz;
 
 /* ------------------------------- 内部函数 -------------------------------- */
 
+#if ENABLE_RC_RAMP
 static float ramp_to(float cur, float target, float step)
 {
     float d = target - cur;
@@ -54,6 +57,7 @@ static float ramp_to(float cur, float target, float step)
     if (d < -step) { return cur - step; }
     return target;
 }
+#endif
 
 /**
  * @brief 按配置下标取遥控通道
@@ -70,13 +74,66 @@ static int16_t cmd_rc_get_ch(uint8_t ch)
     }
 }
 
+#if ENABLE_AUX_LAYER
+/* 每轴单独扣掉死区，单向微调时过滤另一轴的轻微偏移。 */
+static float dock_axis(int16_t ch)
+{
+    float mag = fabsf((float)ch) - CMD_DOCK_DEADBAND;
+
+    if (mag <= 0.0f)
+    {
+        return 0.0f;
+    }
+    return (ch < 0 ? -mag : mag) / (RC_MAX_VALUE - CMD_DOCK_DEADBAND);
+}
+
+/* 收杆立即降目标，反打从零起步。只给需要提速的部分加斜坡。 */
+static float dock_ramp_start(float cur, float target)
+{
+    if (!s_dock_prev || (cur * target <= 0.0f))
+    {
+        return 0.0f;
+    }
+    return (fabsf(cur) < fabsf(target)) ? cur : target;
+}
+
+static void cmd_dock_apply(void)
+{
+    float x = dock_axis(cmd_rc_get_ch(CMD_RC_CH_VX)) * CMD_RC_SIGN_VX;
+    float y = dock_axis(cmd_rc_get_ch(CMD_RC_CH_VY)) * CMD_RC_SIGN_VY;
+    float r = sqrtf(x * x + y * y);
+    /* 用同一增益保留方向。杆量 r 映射为 (1-expo)*r + expo*r²，斜推也限速。 */
+    float gain = CMD_DOCK_MAX_SPEED * ((r > 1.0f) ? (1.0f / r)
+                                     : (1.0f - CMD_DOCK_EXPO + CMD_DOCK_EXPO * r));
+
+    float vx = x * gain;
+    float vy = y * gain;
+    float start_x = dock_ramp_start(s_vx, vx);
+    float start_y = dock_ramp_start(s_vy, vy);
+    float dx = vx - start_x;
+    float dy = vy - start_y;
+    float delta = sqrtf(dx * dx + dy * dy);
+
+    /* 两轴按同一比例提速，避免斜向起步时先走 45°。 */
+    if (delta > CMD_DOCK_ACC_XY)
+    {
+        float scale = CMD_DOCK_ACC_XY / delta;
+        vx = start_x + dx * scale;
+        vy = start_y + dy * scale;
+    }
+    s_vx = vx;
+    s_vy = vy;
+    s_vw = 0.0f;
+}
+#endif
+
 /**
- * @brief 遥控通道到底盘速度
+ * @brief 常规遥控通道到底盘速度
  *
  *   通道、符号与比例见 CMD_RC_CH_* / CMD_RC_SIGN_* / CMD_RC_RATIO_*；
  *   小陀螺模式下 vw 固定为 CMD_SPIN_VW。
  */
-static void cmd_rc_apply(void)
+static void cmd_rc_standard_apply(void)
 {
     float tgt_vx = 0.0f;
     float tgt_vy = 0.0f;
@@ -127,12 +184,38 @@ static void cmd_rc_apply(void)
     s_vy = tgt_vy;
     s_vw = tgt_vw;
 #endif
+}
 
+static void cmd_rc_apply(void)
+{
+    uint8_t aux = 0U;
+#if ENABLE_AUX_LAYER
+    uint8_t docking = (s_mode == CMD_MODE_RC) && (s_aux_layer != 0U) && (s_rc.sw1 == RC_MI);
+
+    aux = s_aux_layer ? BD_AUX_ACTIVE : 0U;
+    if (docking)
+    {
+        aux = BD_AUX_DOCK;
+        cmd_dock_apply();
+    }
+    else
+#endif
+    {
+        cmd_rc_standard_apply();
+    }
+#if ENABLE_AUX_LAYER
+    s_dock_prev = docking;
+#endif
+
+    /* 同一帧速度与对接挡位一起发布，避免换挡时下板用错补偿。 */
+    taskENTER_CRITICAL();
+    g_cmd_chassis.aux_layer = aux;
     g_cmd_chassis.vx     = s_vx;
     g_cmd_chassis.vy     = s_vy;
     g_cmd_chassis.vw     = s_vw;
     g_cmd_chassis.mode   = s_mode;
     g_cmd_chassis.online = ((s_mode == CMD_MODE_RC) || (s_mode == CMD_MODE_SPIN)) ? 1U : 0U;
+    taskEXIT_CRITICAL();
 }
 
 #if ENABLE_AUX_LAYER
@@ -475,7 +558,9 @@ void cmd_get_chassis(cmd_chassis_t *out)
 
 void StartCmdTask(void const *argument)
 {
+#if ENABLE_DIAG_CMD
     uint32_t last_print = 0U;
+#endif
     uint8_t  last_online = 0U;
     uint8_t  rc_seen = 0U;
 

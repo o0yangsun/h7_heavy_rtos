@@ -30,7 +30,7 @@ typedef struct
     float vw;               /**< rad/s，正 = 逆时针 */
     cmd_mode_e mode;
     uint8_t online;         /**< 1 = 指令有效 */
-    uint8_t aux_layer;      /**< 1 = 对接层（下板底盘精确控制） */
+    uint8_t aux_layer;      /**< 0 = 关闭，非零为对接层，编码同 0x300 的 BD_AUX_* */
 } cmd_chassis_t;
 
 extern volatile cmd_chassis_t g_cmd_chassis;

@@ -96,6 +96,24 @@ typedef struct
 #define CHS_SPEED_MIN_OUT           600.0f
 /* 低于该转速视为堵转，才施加最小输出补偿 */
 #define CHS_SPEED_STATIC_RPM        30.0f
+/* 精细对接：C620 转矩电流前馈 + 轮速 PID，电流均为 CAN 原始单位。 */
+#define CHS_DOCK_FF_X               2050.0f     /* 左右，按实测稳定横移的电流估计 */
+#define CHS_DOCK_FF_Y               600.0f      /* 前后，较低滚阻 */
+#define CHS_DOCK_FF_START_X         650.0f      /* 横移起步附加值，随实际转速退出 */
+#define CHS_DOCK_FF_START_Y         250.0f
+#define CHS_DOCK_FF_STEP            16.0f       /* 每 1 ms 最大前馈增量 */
+#define CHS_DOCK_FULL_REF_RPM       30.0f       /* 极低目标转速下按比例降低前馈 */
+#define CHS_DOCK_FADE_RPM           90.0f       /* 起步附加值退出转速上限 */
+#define CHS_DOCK_SPEED_I_MAX        1100.0f     /* 积分只修正剩余负载 */
+#define CHS_DOCK_DRIVE_MAX          4400.0f     /* 单轮同向驱动上限，不限制反向制动 */
+#define CHS_DOCK_SYNC_DEAD_RPM      25.0f       /* 横移单轮领先量死区 */
+#define CHS_DOCK_SYNC_KP            10.0f       /* 每 rpm 领先量减小的电流 */
+#define CHS_DOCK_YAW_STOP           0.13963f    /* 横移偏航约 8° 停止，摇杆回中解除 */
+#define CHS_DOCK_HEADING_KP         1.2f        /* IMU 相对航向误差 rad -> rad/s */
+#define CHS_DOCK_HEADING_DEAD       0.01745f    /* 约 1 度 */
+#define CHS_DOCK_RATE_KP            0.6f        /* 陀螺仪角速度阻尼 */
+#define CHS_DOCK_YAW_RATIO          0.10f       /* 自转贡献至多为平移合速度的 10% */
+#define CHS_DOCK_YAW_MAX            0.04f       /* 修正角速度绝对上限 rad/s */
 /* 电刹模式下转速低于此值即认为静止，清积分避免噪声累积 */
 #define CHS_LOCK_IDLE_RPM           3.0f
 /* 对接层 yaw 角速度闭环：用底盘 IMU gyro_z 压住慢速起步的漂移 */
@@ -254,8 +272,15 @@ typedef struct
 
 /* -------------------------------- 对接层参数 ------------------------------ */
 /* sw2 下档且 sw1 非下档：底盘降速平移，左摇杆改控丝杆（竖直）与 yaw（水平） */
-#define CMD_AUX_MAX_VX              1000.0f     /* 对接层前后限速 mm/s */
-#define CMD_AUX_MAX_VY              1000.0f     /* 对接层左右限速 mm/s */
+/* sw1 上 + sw2 下沿用普通摇杆比例 */
+#define CMD_AUX_MAX_VX              1000.0f     /* 左右速度基数 mm/s */
+#define CMD_AUX_MAX_VY              1000.0f     /* 前后速度基数 mm/s */
+
+/* sw1 中 + sw2 下精细对接，独立于普通驾驶比例和 ENABLE_RC_RAMP */
+#define CMD_DOCK_MAX_SPEED          200.0f      /* 平移合速度上限 mm/s */
+#define CMD_DOCK_DEADBAND           20.0f       /* 右摇杆每轴死区，满量程 660 */
+#define CMD_DOCK_EXPO               0.5f        /* 0 为线性，1 为纯二次 */
+#define CMD_DOCK_ACC_XY             1.0f        /* 合速度提速步长 mm/s，每 1 ms */
 /* yaw 手动满偏角速度，取旧速度环实车满偏约 70 °/s 的手感。 */
 #define CMD_AUX_YAW_MAX_DPS         70.0f
 #define CMD_AUX_YAW_DEADBAND        40          /* yaw 手动死区 */

@@ -89,6 +89,10 @@ extern "C" {
 #define BD_CMD_F_RELAX              0x40U
 #define BD_CMD_F_ESTOP              0x80U
 
+/* 0x300 字节 16，保留 bit0 的对接标志，bit1 区分精细对接。 */
+#define BD_AUX_ACTIVE               0x01U
+#define BD_AUX_DOCK                 0x03U
+
 /* 底盘模式，与 chassis_mode_e 的取值保持一致 */
 #define BD_CHASSIS_RELAX            0U
 #define BD_CHASSIS_NORMAL           1U
@@ -175,8 +179,8 @@ typedef struct
     uint8_t  flags;             /**< BD_CMD_F_* */
     uint8_t  chassis_mode;      /**< BD_CHASSIS_* */
     int16_t  pitch_cdeg;        /**< 云台俯仰，0.01 deg */
-    int16_t  rod_cmd;           /**< 丝杆点动，-660~660 原始值，仅 aux_layer=1 有效 */
-    uint8_t  aux_layer;         /**< 1 = 对接层：底盘降速、禁自转、拨弹停用 */
+    int16_t  rod_cmd;           /**< 丝杆点动，-660~660 原始值，仅对接层有效 */
+    uint8_t  aux_layer;         /**< 0 = 关闭，BD_AUX_ACTIVE = 普通对接，BD_AUX_DOCK = 精细对接 */
     int16_t  yaw_speed_d10;     /**< 上板 IMU 实测 yaw 角速度，0.1 deg/s，下板速度内环反馈 */
 } bd_cmd_t;
 
