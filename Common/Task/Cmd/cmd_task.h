@@ -103,6 +103,9 @@ int16_t cmd_get_ch4(void);
  */
 uint8_t cmd_get_aux_layer(void);
 
+/** 精细对接模式（sw1 中档 + sw2 下档，遥控在线） */
+uint8_t cmd_is_fine_docking(void);
+
 /**
  * @brief 丝杆点动命令
  * @return -660 ~ 660，仅对接层内有效，层外返回 0

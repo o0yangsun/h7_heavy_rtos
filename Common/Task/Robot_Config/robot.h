@@ -286,11 +286,13 @@ typedef struct
 #define CMD_DOCK_YAW_LOCK_THRESHOLD 520         /* 内八四通道满偏门限，满量程 660 */
 #define CMD_DOCK_YAW_LOCK_CENTER    150         /* 四通道回中门限，解除手势输出抑制 */
 #define CMD_DOCK_YAW_LOCK_MS        3000U
-#define CMD_DOCK_YAW_CONFIRM_MS     500U        /* 精细对接 yaw 摇杆起始确认时间 */
+#define CMD_DOCK_YAW_CONFIRM_MS     100U        /* 精细对接 yaw 摇杆起始确认时间 */
 #define CMD_DOCK_YAW_BEEP_HZ        2000U
 #define CMD_DOCK_YAW_BEEP_ON_MS     60U
 #define CMD_DOCK_YAW_BEEP_GAP_MS    60U
 #define CMD_DOCK_UNLOCK_BEEP_ON_MS  120U
+#define CMD_DOCK_PITCH_BASE_DEG     9.46f       /* 精细对接进入时 pitch 基准角，抬头为正 */
+#define CMD_DOCK_PITCH_TRIM_DEG     5.0f        /* 精细对接拨轮相对基准的微调范围 */
 /* yaw 手动满偏角速度，取旧速度环实车满偏约 70 °/s 的手感。 */
 #define CMD_AUX_YAW_MAX_DPS         70.0f
 #define CMD_AUX_YAW_DEADBAND        40          /* yaw 手动死区 */

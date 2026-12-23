@@ -639,6 +639,16 @@ uint8_t cmd_get_aux_layer(void)
 #endif
 }
 
+uint8_t cmd_is_fine_docking(void)
+{
+#if ENABLE_AUX_LAYER
+    return ((s_mode == CMD_MODE_RC) && (s_aux_layer != 0U) &&
+            (s_rc.sw1 == RC_MI) && (s_rc.sw2 == RC_DN)) ? 1U : 0U;
+#else
+    return 0U;
+#endif
+}
+
 int16_t cmd_get_rod_cmd(void)
 {
 #if ENABLE_AUX_LAYER

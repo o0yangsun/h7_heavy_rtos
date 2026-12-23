@@ -83,6 +83,8 @@ static volatile uint8_t     s_yaw_lock = 1U;   /* 1 = sw1 锁头档，仅用于�
 static volatile float       s_yaw_manual_dps = 0.0f;  /* 对接层 yaw 手动角速度 */
 static volatile float       s_yaw_target_rate_dps = 0.0f; /* 手动积分时目标角实际变化速率，供外环前馈 */
 static volatile float       s_pitch_target_rate_dps = 0.0f; /* 拨轮积分时 pitch 目标角实际变化速率，供外环前馈 */
+static uint8_t             s_pitch_dock_prev = 0U;
+static float               s_pitch_dock_trim_deg = 0.0f;
 
 /* 目标角待捕获标志：使能、模式切换或 IMU 恢复后以当前姿态初始化目标，
  * 失败时保留到 IMU 与基准就绪后再捕获，避免使用失效前的旧目标 */
@@ -391,6 +393,7 @@ static void gimbal_pitch_target_step(uint8_t auto_aim)
 {
     int16_t wheel;
     float   tgt;
+    uint8_t dock;
 
     s_pitch_target_rate_dps = 0.0f;
 
@@ -401,6 +404,40 @@ static void gimbal_pitch_target_step(uint8_t auto_aim)
             return;
         }
     }
+
+    dock = cmd_is_fine_docking();
+    if (dock != 0U)
+    {
+        if (s_pitch_dock_prev == 0U)
+        {
+            s_pitch_dock_prev = 1U;
+            s_pitch_dock_trim_deg = 0.0f;
+            s_axis[AXIS_PITCH].target_deg = CMD_DOCK_PITCH_BASE_DEG;
+        }
+        if ((auto_aim != 0U) || (s_mode == GIMBAL_MODE_RELAX) ||
+            (cmd_get_pitch_request() == 0U))
+        {
+            return;
+        }
+
+        wheel = cmd_get_wheel();
+        if ((wheel > PITCH_WHEEL_DEADBAND) || (wheel < -PITCH_WHEEL_DEADBAND))
+        {
+            float before = s_axis[AXIS_PITCH].target_deg;
+            float delta = ((float)wheel / PITCH_WHEEL_RAW_MAX * PITCH_WHEEL_MAX_DPS) * 0.001f;
+
+            s_pitch_dock_trim_deg = float_constrain(s_pitch_dock_trim_deg + delta,
+                                                    -CMD_DOCK_PITCH_TRIM_DEG,
+                                                    CMD_DOCK_PITCH_TRIM_DEG);
+            tgt = float_constrain(CMD_DOCK_PITCH_BASE_DEG + s_pitch_dock_trim_deg,
+                                  GIM_PITCH_MIN_DEG, GIM_PITCH_MAX_DEG);
+            s_axis[AXIS_PITCH].target_deg = tgt;
+            s_pitch_target_rate_dps = (tgt - before) * 1000.0f;
+        }
+        return;
+    }
+    s_pitch_dock_prev = 0U;
+    s_pitch_dock_trim_deg = 0.0f;
 
     if ((auto_aim != 0U) || (s_mode == GIMBAL_MODE_RELAX) ||
         (cmd_get_pitch_request() == 0U))
