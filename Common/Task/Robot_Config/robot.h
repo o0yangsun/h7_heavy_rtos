@@ -358,7 +358,7 @@ typedef struct
 
 /* -------------------------------- 传输参数 -------------------------------- */
 #define TRANS_TASK_PERIOD_MS            1U
-#define TRANS_GIMBAL_FB_PERIOD_MS       10U      /* 0x23，小电脑超时 150 ms */
+#define TRANS_GIMBAL_FB_PERIOD_MS       5U       /* 0x23，200Hz；小电脑超时 150 ms */
 #define TRANS_SHOOT_STATUS_PERIOD_MS    50U      /* 0x24，小电脑超时 200 ms */
 #define TRANS_RX_TIMEOUT_MS             150U     /* 下行帧失效时间，与 PC vision_timeout 对齐 */
 #define TRANS_RX_DRAIN_MAX              128U     /* 单圈最多处理的字节数 */
