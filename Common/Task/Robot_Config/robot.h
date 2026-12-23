@@ -534,7 +534,7 @@ typedef struct
 /* 旧单板逻辑的恢复等待时间 */
 #define SHOOT_FAULT_RECOVER_MS      2000U
 /* 下板位置到位指示，不是动作完成或授权位 */
-#define TRIGGER_READY_DEG           5.0f
+#define TRIGGER_READY_DEG           120.0f
 /* 拨盘堵转判据的位置门限。
  * 角度环为纯 P，带弹保持时稳态误差约 87°（电机轴），
  * 单发步长 2304°，取 300 与两者都拉开距离 */
