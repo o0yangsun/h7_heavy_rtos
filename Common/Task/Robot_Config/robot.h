@@ -208,13 +208,13 @@ typedef struct
 
 /* pitch 速度内环：M3508 直驱丝杆，编码器转子转速闭环，输出电流 ±16384。
  * 角度外环由 IMU 闭合，外环输出 °/s 按传动比换算到转子 rpm。
- * 421:1 下 PITCH_OVERSPEED_RPM=1500 对应俯仰约 21°/s，外环上限留余量。 */
-#define PITCH_ANGLE_KP              10.0f
-#define PITCH_ANGLE_MAX             15.0f
+ * 421:1 下 PITCH_OVERSPEED_RPM=1800 对应俯仰约 25.7°/s，覆盖 20°/s 外环上限并留余量。 */
+#define PITCH_ANGLE_KP              12.0f
+#define PITCH_ANGLE_MAX             20.0f
 #define PITCH_REF_ACC_DPS2          500.0f      /* 俯仰速度参考加速度限幅，°/s²；高于目标轨迹加速度，避免二次限加速造成制动滞后 */
 /* pitch 目标轨迹缓冲：按梯形速度规划跟随目标命令，避免目标跳变直接给到外环 */
-#define PITCH_TARGET_MAX_DPS        13.0f
-#define PITCH_TARGET_ACC_DPS2       100.0f      /* 俯仰目标轨迹加速度限幅，°/s² */
+#define PITCH_TARGET_MAX_DPS        20.0f
+#define PITCH_TARGET_ACC_DPS2       400.0f      /* 俯仰目标轨迹加速度限幅，°/s² */
 #define PITCH_SPEED_KP              6.0f
 #define PITCH_SPEED_KI              2.0f
 #define PITCH_SPEED_ILIM            8000.0f
@@ -415,7 +415,7 @@ typedef struct
  * 取值须高于指令上限、低于手册空载转速；两者过近时没有可用窗口，直接关闭。 */
 #define WHEEL_OVERSPEED_RPM            0.0f     /* 关闭：指令 9000 已达空载 9400 的 96% */
 #define YAW_OVERSPEED_RPM            200.0f     /* GM6020 空载 320；小陀螺反向需 76，留 2.6 倍余量 */
-#define PITCH_OVERSPEED_RPM         1500.0f     /* M3508 空载 9400，实测约 240 */
+#define PITCH_OVERSPEED_RPM         1800.0f     /* 1800 rpm≈25.7°/s；高于 20°/s 控制上限 */
 #define FRIC_OVERSPEED_RPM             0.0f     /* 关闭：指令 8640 已达空载 9400 的 92% */
 #define TRIGGER_OVERSPEED_RPM       9085.0f     /* 拨弹 M3508 额定转速（手册 9085） */
 #define ROD_OVERSPEED_RPM           12960.0f     /* M2006 空载 18000（500×36），满杆指令 8640，取 1.5 倍 */
