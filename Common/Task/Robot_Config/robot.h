@@ -474,7 +474,7 @@ typedef struct
 #define FRIC_BENCH_OUT_RPM          300.0f
 #define FRIC_BENCH_START_DELAY_MS   4000U
 /* 启动后从 0 线性升到目标转速的时间，避免电流突变 */
-#define FRIC_SPINUP_MS              8000U
+#define FRIC_SPINUP_MS              3000U
 
 /* 拨弹电机：CAN2 上的 M3508，ID1，反馈帧 0x201。
  * CAN2 上 yaw 为 GM6020 ID3（0x207），控制帧 0x1FF；拨弹走 0x200，互不冲突。
