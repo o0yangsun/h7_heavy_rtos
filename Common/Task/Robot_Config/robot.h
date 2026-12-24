@@ -210,11 +210,11 @@ typedef struct
  * 角度外环由 IMU 闭合，外环输出 °/s 按传动比换算到转子 rpm。
  * 421:1 下 PITCH_OVERSPEED_RPM=1500 对应俯仰约 21°/s，外环上限留余量。 */
 #define PITCH_ANGLE_KP              10.0f
-#define PITCH_ANGLE_MAX             15.0f
+#define PITCH_ANGLE_MAX             20.0f
 #define PITCH_REF_ACC_DPS2          500.0f      /* 俯仰速度参考加速度限幅，°/s²；高于目标轨迹加速度，避免二次限加速造成制动滞后 */
 /* pitch 目标轨迹缓冲：按梯形速度规划跟随目标命令，避免目标跳变直接给到外环 */
-#define PITCH_TARGET_MAX_DPS        13.0f
-#define PITCH_TARGET_ACC_DPS2       100.0f      /* 俯仰目标轨迹加速度限幅，°/s² */
+#define PITCH_TARGET_MAX_DPS        20.0f
+#define PITCH_TARGET_ACC_DPS2       500.0f      /* 俯仰目标轨迹加速度限幅，°/s² */
 #define PITCH_SPEED_KP              6.0f
 #define PITCH_SPEED_KI              2.0f
 #define PITCH_SPEED_ILIM            8000.0f
