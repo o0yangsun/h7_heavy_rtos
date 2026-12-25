@@ -558,8 +558,8 @@ typedef struct
 #define TRIGGER_MIN_INTERVAL_MS     250U
 
 /* 视觉持续请求开火：单发后等待拨盘到位的最短间隔与超时 */
-#define VISION_FIRE_HOLD_MS             400U
-#define VISION_FIRE_READY_TIMEOUT_MS    1000U
+#define VISION_FIRE_HOLD_MS             600U
+#define VISION_FIRE_READY_TIMEOUT_MS    1500U
 #define VISION_FIRE_READY_STABLE_MS     50U
 #define VISION_FIRE_FRICTION_STABLE_MS  100U
 

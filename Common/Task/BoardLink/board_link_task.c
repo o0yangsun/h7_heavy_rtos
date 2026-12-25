@@ -329,9 +329,9 @@ static void trig_decide(void)
         else
         {
             if ((s_vision_fire_state == (uint8_t)VISION_FIRE_LOCKED)
-                && (vision_req == 0U))
+                && ((vision_req == 0U) || (s_trig_rdy_stable != 0U)))
             {
-                /* 视觉请求释放后才解除锁定 */
+                /* 视觉请求释放或拨盘恢复稳定后解除锁定 */
                 s_vision_fire_state = (uint8_t)VISION_FIRE_IDLE;
             }
 
