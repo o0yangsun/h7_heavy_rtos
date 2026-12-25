@@ -527,18 +527,20 @@ typedef struct
 
 /* 旧单板分支的起转与换向屏蔽 */
 #define SHOOT_STALL_BLANK_MS        200U
-/* 以下四项仅供旧单板 ENABLE_TRIGGER 分支。当前下板锁存故障，不自动重试。 */
-#define TRIGGER_RETRACT_MS          500U
-#define TRIGGER_RETRY_WINDOW_MS     5000U
+/* 下板堵转自动退弹：反转一个单发步长，限时到位并稳定后清故障重试。
+ * 重试次数按窗口计数，超限锁存故障冷却后再放开。 */
+#define TRIGGER_RETRACT_TIMEOUT_MS  1500U
+#define TRIGGER_RETRACT_SETTLE_MS   200U
+#define TRIGGER_RETRY_WINDOW_MS     8000U
 #define TRIGGER_RETRY_MAX           3U
-/* 旧单板逻辑的恢复等待时间 */
+#define TRIGGER_RETRY_LOCK_MS       5000U
+/* 旧单板分支退弹时间与故障恢复等待时间 */
+#define TRIGGER_RETRACT_MS          500U
 #define SHOOT_FAULT_RECOVER_MS      2000U
 /* 下板位置到位指示，不是动作完成或授权位 */
 #define TRIGGER_READY_DEG           180.0f
-/* 拨盘堵转判据的位置门限。
- * 角度环为纯 P，带弹保持时稳态误差约 87°（电机轴），
- * 单发步长 2304°，取 300 与两者都拉开距离 */
-#define TRIGGER_POS_TOL_DEG         300.0f
+/* 堵转判据位置门限，高于到位容差与带弹保持误差（约87°），避免未到位死区 */
+#define TRIGGER_POS_TOL_DEG         200.0f
 
 /* 目标与反馈角度偏差超过该值视为状态异常，锁存故障并断流。
  * 单发步长为 120°×19.2≈2304°，取 8000° 留出三倍余量。 */

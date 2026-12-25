@@ -18,7 +18,7 @@
 #define ENABLE_SUPERCAP_BY_SW2          1   /* 1 = sw2 中/下档启用超电，上档（整车失能）关闭 */
 #define ENABLE_AUX_LAYER                1   /* 1 = sw2 下档为对接层（丝杆 + yaw 手动） */
 #define ENABLE_TRIGGER                  0   /* 拨弹由下板 trigger_drive 独占，shoot_task 只保留摩擦轮 */
-#define ENABLE_TRIGGER_JAM_RETRY        0   /* 0 = 卡弹后只报故障不反转退弹，退弹逻辑尚未调好 */
+#define ENABLE_TRIGGER_JAM_RETRY        1   /* 1 = 堵转后自动反转一个蛋位并重试 */
 #define ENABLE_SHOOT_PROTECT            1   /* 发射机构过热降额与堵转监测 */
 #define TRANS_BACKEND_USB               1   /* 1：USB CDC，0：USART10 */
 #define TRANS_RX_ENABLE                 1   /* 解析小电脑下行帧 */

@@ -25,6 +25,10 @@
 #define TRIG_STEP_DEG           (TRIGGER_SHOT_DEG * TRIGGER_GEAR_RATIO)
 #define TRIG_PENDING_MAX        2U
 
+#define TRIG_RETRACT_NONE       0U
+#define TRIG_RETRACT_REVERSING  1U
+#define TRIG_RETRACT_SETTLING   2U
+
 typedef struct
 {
     dj_motor_object_t *motor;
@@ -47,6 +51,13 @@ typedef struct
     uint32_t           fault_ms;        /**< 故障置位时刻，用于自动恢复 */
     float              target_prev;     /**< 上一周期目标，用于识别目标变化 */
     uint32_t           move_t0;         /**< 目标变化时刻，堵转屏蔽窗口起点 */
+    uint32_t           retract_t0;      /**< 自动退弹反转起始时刻 */
+    uint32_t           settle_t0;       /**< 退弹到位稳定起始时刻 */
+    uint32_t           retry_window_t0; /**< 重试计数窗口起点 */
+    uint8_t            retract_state;   /**< 0 = 无，1 = 反转中，2 = 到位稳定中 */
+    uint8_t            retract_req;     /**< 堵转回调请求启动自动退弹 */
+    uint8_t            retry_count;     /**< 当前窗口内已自动退弹次数 */
+    uint8_t            retry_latched;   /**< 超限锁存故障 */
 } trig_drive_t;
 
 static trig_drive_t s_trig;
@@ -104,13 +115,7 @@ static int16_t trig_ctrl_cb(const dj_motor_measure_t *m, void *ctx)
     }
 
 #if ENABLE_TRIGGER_JAM_RETRY
-    /* 退弹：卡弹或堵转后短时反转清障，优先级最高 */
-    if ((int32_t)(HAL_GetTick() - t->retract_until_ms) < 0)
-    {
-        out    = pid_calculate(t->pid_speed, rpm_meas, -(float)TRIGGER_REVERSE_RPM);
-        t->out = (int16_t)(out * TRIGGER_FORWARD_SIGN);
-        return t->out;
-    }
+    /* 退弹由 trigger_drive_update 中的位置闭环状态机接管，这里不直接驱动 */
 #endif
 
     switch (t->mode)
@@ -218,7 +223,7 @@ static int16_t trig_ctrl_cb(const dj_motor_measure_t *m, void *ctx)
             t->stall_ms  = 0U;
 
 #if ENABLE_TRIGGER_JAM_RETRY
-            t->retract_until_ms = HAL_GetTick() + TRIGGER_RETRACT_MS;
+            t->retract_req = 1U;
 #endif
 
             pid_clear(t->pid_angle);
@@ -336,47 +341,60 @@ void trigger_drive_init(void)
                (s_trig.motor != NULL) ? "ok" : "register FAILED");
 }
 
+#if ENABLE_TRIGGER_JAM_RETRY
+static void trig_retract_latch(trig_drive_t *t, uint32_t now_ms)
+{
+    t->retract_state = TRIG_RETRACT_NONE;
+    t->retract_req   = 0U;
+    t->retry_latched = 1U;
+    t->fault        |= BD_TRIG_F_TRIGGER_STALL;
+    t->fault_ms      = now_ms;
+    t->pending       = 0U;
+    trig_set_mode((uint8_t)TRIGGER_MODE_STOP);
+    pid_clear(t->pid_angle);
+    pid_clear(t->pid_speed);
+}
+#endif
+
 void trigger_drive_update(void)
 {
     bd_cmd_t c;
     uint32_t now_ms = HAL_GetTick();
-    float    cur_angle;
+    float    cur_angle = 0.0f;
     float    new_target;
+    uint8_t  synced_now = 0U;
+    uint8_t  have_cmd;
 
-    /* 到位判定与故障自恢复先算，后面任何早退分支都不影响它们 */
     if ((s_trig.motor != NULL) && (s_trig.synced != 0U))
     {
-        cur_angle    = s_trig.motor->measure.total_angle * TRIGGER_FORWARD_SIGN;
-        s_trig.ready = (fabsf(s_trig.target_angle - cur_angle) <=
-                        (float)TRIGGER_READY_DEG) ? 1U : 0U;
+        cur_angle = s_trig.motor->measure.total_angle * TRIGGER_FORWARD_SIGN;
+        synced_now = 1U;
+    }
+
+    /* 到位指示只在无故障且未处于自动退弹/锁存期间有效 */
+    if ((synced_now != 0U) && (s_trig.fault == 0U) &&
+        (s_trig.retract_state == TRIG_RETRACT_NONE) &&
+        (s_trig.retract_req == 0U) && (s_trig.retry_latched == 0U) &&
+        (fabsf(s_trig.target_angle - cur_angle) <= (float)TRIGGER_READY_DEG))
+    {
+        s_trig.ready = 1U;
     }
     else
     {
         s_trig.ready = 0U;
     }
 
-    /* 堵转故障超时自动解除；超温故障由控制回调按温度自行解除。
-     * ENABLE_TRIGGER_JAM_RETRY 关闭时不反转退弹，故障只在时限后放开。 */
-    if (((s_trig.fault & BD_TRIG_F_TRIGGER_STALL) != 0U) &&
-        ((uint32_t)(now_ms - s_trig.fault_ms) >= SHOOT_FAULT_RECOVER_MS))
-    {
-        s_trig.fault &= (uint8_t)~BD_TRIG_F_TRIGGER_STALL;
-
-        /* 放弃被卡住的那一发：以当前角度为新目标，
-         * 否则恢复后会继续顶着同一个够不到的目标反复堵转 */
-        if ((s_trig.motor != NULL) && (s_trig.synced != 0U))
-        {
-            s_trig.target_angle = s_trig.motor->measure.total_angle * TRIGGER_FORWARD_SIGN;
-            pid_clear(s_trig.pid_angle);
-            pid_clear(s_trig.pid_speed);
-        }
-    }
-
-    if (bd_link_get_cmd(&c) == 0U)
+    have_cmd = (bd_link_get_cmd(&c) != 0U) ? 1U : 0U;
+    if (have_cmd == 0U)
     {
         /* 链路失效：停转并丢弃未执行的发数 */
         trig_set_mode((uint8_t)TRIGGER_MODE_STOP);
-        s_trig.pending  = 0U;
+        s_trig.pending = 0U;
+#if ENABLE_TRIGGER_JAM_RETRY
+        s_trig.retract_req   = 0U;
+        s_trig.retract_state = TRIG_RETRACT_NONE;
+        s_trig.retry_latched = 0U;
+#endif
         s_trig.link_lost = 1U;
         return;
     }
@@ -388,6 +406,119 @@ void trigger_drive_update(void)
         s_trig.link_lost = 0U;
         s_trig.seen_seq  = c.shot_seq;
     }
+
+#if ENABLE_TRIGGER_JAM_RETRY
+    /* 退弹期间忽略上板的模式/使能覆盖，避免反转被 STOP 打断 */
+    if (s_trig.retry_latched != 0U)
+    {
+        s_trig.pending = 0U;
+        trig_set_mode((uint8_t)TRIGGER_MODE_STOP);
+        if ((uint32_t)(now_ms - s_trig.fault_ms) >= TRIGGER_RETRY_LOCK_MS)
+        {
+            s_trig.retry_latched   = 0U;
+            s_trig.retry_count     = 0U;
+            s_trig.retry_window_t0 = 0U;
+            s_trig.fault &= (uint8_t)~BD_TRIG_F_TRIGGER_STALL;
+            if (synced_now != 0U)
+            {
+                s_trig.target_angle = cur_angle;
+            }
+            s_trig.seen_seq = c.shot_seq;
+            pid_clear(s_trig.pid_angle);
+            pid_clear(s_trig.pid_speed);
+        }
+        return;
+    }
+
+    if ((s_trig.retract_req != 0U) && (s_trig.retract_state == TRIG_RETRACT_NONE))
+    {
+        s_trig.retract_req = 0U;
+        s_trig.pending     = 0U;
+        s_trig.seen_seq    = c.shot_seq;
+
+        if ((s_trig.retry_count == 0U) ||
+            ((uint32_t)(now_ms - s_trig.retry_window_t0) >= TRIGGER_RETRY_WINDOW_MS))
+        {
+            s_trig.retry_count     = 0U;
+            s_trig.retry_window_t0 = now_ms;
+        }
+
+        if ((s_trig.retry_count >= TRIGGER_RETRY_MAX) || (synced_now == 0U))
+        {
+            trig_retract_latch(&s_trig, now_ms);
+            return;
+        }
+
+        s_trig.retry_count++;
+        s_trig.retract_state = TRIG_RETRACT_REVERSING;
+        s_trig.retract_t0    = now_ms;
+        s_trig.settle_t0     = 0U;
+        trig_set_mode((uint8_t)TRIGGER_MODE_REVERSE);
+        s_trig.target_angle  = cur_angle - TRIG_STEP_DEG;
+        s_trig.target_prev   = s_trig.target_angle;
+        s_trig.stall_ms      = 0U;
+        s_trig.move_t0       = now_ms;
+        pid_clear(s_trig.pid_angle);
+        pid_clear(s_trig.pid_speed);
+        return;
+    }
+
+    if (s_trig.retract_state == TRIG_RETRACT_REVERSING)
+    {
+        s_trig.pending = 0U;
+        if (synced_now == 0U)
+        {
+            trig_retract_latch(&s_trig, now_ms);
+            return;
+        }
+        if (fabsf(s_trig.target_angle - cur_angle) <= (float)TRIGGER_READY_DEG)
+        {
+            /* 已退回一个蛋位：回保持模式，等稳定后清故障 */
+            trig_set_mode((uint8_t)TRIGGER_MODE_STOP);
+            s_trig.target_angle  = cur_angle;
+            s_trig.target_prev   = cur_angle;
+            s_trig.retract_state = TRIG_RETRACT_SETTLING;
+            s_trig.settle_t0     = now_ms;
+            pid_clear(s_trig.pid_angle);
+            pid_clear(s_trig.pid_speed);
+        }
+        else if ((uint32_t)(now_ms - s_trig.retract_t0) >= TRIGGER_RETRACT_TIMEOUT_MS)
+        {
+            trig_retract_latch(&s_trig, now_ms);
+        }
+        return;
+    }
+
+    if (s_trig.retract_state == TRIG_RETRACT_SETTLING)
+    {
+        s_trig.pending = 0U;
+        if ((uint32_t)(now_ms - s_trig.settle_t0) >= TRIGGER_RETRACT_SETTLE_MS)
+        {
+            s_trig.retract_state = TRIG_RETRACT_NONE;
+            s_trig.fault &= (uint8_t)~BD_TRIG_F_TRIGGER_STALL;
+            if (synced_now != 0U)
+            {
+                s_trig.target_angle = cur_angle;
+            }
+            s_trig.seen_seq = c.shot_seq;
+            pid_clear(s_trig.pid_angle);
+            pid_clear(s_trig.pid_speed);
+        }
+        return;
+    }
+#else
+    if (((s_trig.fault & BD_TRIG_F_TRIGGER_STALL) != 0U) &&
+        ((uint32_t)(now_ms - s_trig.fault_ms) >= SHOOT_FAULT_RECOVER_MS))
+    {
+        s_trig.fault &= (uint8_t)~BD_TRIG_F_TRIGGER_STALL;
+        if (synced_now != 0U)
+        {
+            s_trig.target_angle = cur_angle;
+            pid_clear(s_trig.pid_angle);
+            pid_clear(s_trig.pid_speed);
+        }
+    }
+#endif
 
     if ((c.flags & BD_CMD_F_TRIGGER_EN) == 0U)
     {
@@ -424,7 +555,7 @@ void trigger_drive_update(void)
         return;
     }
 
-    if ((s_trig.pending == 0U) || (s_trig.motor == NULL) || (s_trig.synced == 0U))
+    if ((s_trig.pending == 0U) || (synced_now == 0U))
     {
         return;
     }
@@ -434,7 +565,6 @@ void trigger_drive_update(void)
         return;
     }
 
-    cur_angle  = s_trig.motor->measure.total_angle * TRIGGER_FORWARD_SIGN;
     new_target = s_trig.target_angle + TRIG_STEP_DEG;
 
     /* 目标最多领先两发，避免误触发后长时间饱和追击 */
